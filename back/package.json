@@ -1,0 +1,14 @@
+{
+  "name": "flick-flicks-backend",
+  "private": true,
+  "scripts": {
+    "setup": "npm ci --prefix functions",
+    "build": "npm run build --prefix functions",
+    "prestart": "npm run build && node scripts/local-secret.cjs",
+    "start": "firebase emulators:start --project demo-flick-flicks --only auth,firestore,functions"
+  },
+  "devDependencies": {
+    "firebase": "13.4.0",
+    "firebase-tools": "15.38.1"
+  }
+}
