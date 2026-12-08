@@ -3,7 +3,8 @@ import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { caller, db, groupRef, groups, profiles, readGroup, requireOwner, requireWaiting, type Group, type Status } from "./common";
 import { normalizeFilters } from "./filters";
-export { createProfile, searchUser, setFollow } from "./social";
+import { pendingInvitations } from "./social";
+export { createProfile, searchUser, setFollow, inviteFriend, respondToInvitation } from "./social";
 export { getCatalogOptions, updateGroupFilters } from "./catalog";
 
 function nameOf(value: unknown): string {
@@ -39,6 +40,8 @@ export const renameGroup = onCall(async request => {
     const group = readGroup(await tx.get(ref));
     requireOwner(group, uid);
     requireWaiting(group);
+    const pending = await pendingInvitations(tx, ref.id);
+    for (const invite of pending) tx.update(invite.ref, { groupName: name });
     tx.update(ref, { name });
     return { name };
   });
@@ -52,6 +55,10 @@ export const deleteGroup = onCall(async request => {
     requireOwner(group, uid);
     requireWaiting(group);
     // No votes or tallies exist until a session has started.
+    const pending = await pendingInvitations(tx, ref.id);
+    for (const invite of pending) tx.update(invite.ref, { status: "EXPIRED" });
+    const legacyCode = (group as Group & { inviteCode?: string }).inviteCode;
+    if (legacyCode) tx.delete(db.collection("invites").doc(legacyCode));
     tx.delete(ref);
     return { deleted: true };
   });

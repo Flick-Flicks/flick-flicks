@@ -58,6 +58,28 @@ async function session() {
   return { groupId, movies: (await read(alice, groupId)).movies };
 }
 
+test("Création, invitation, adhésion en direct, renommage et suppression", async () => {
+  const args = {name:"Ciné vendredi", requestId:randomUUID()};
+  const created = await alice.call("createGroup", args);
+  assert.deepEqual(await alice.call("createGroup",args), created);
+  assert.equal(created.inviteCode, undefined);
+  const {groupId} = created;
+  await rejected(read(sam,groupId),"permission-denied");
+  const {invitationId} = await invite(groupId);
+  assert.equal((await invite(groupId)).invitationId,invitationId);
+  const event = watch(alice,groupId,g=>g?.members.length===2);
+  await respond(sam,invitationId);
+  await event;
+  await respond(sam,invitationId);
+  assert.equal((await read(sam,groupId)).members.length,2);
+  const list = query(collection(sam.db, "groups"), where("members","array-contains",sam.auth.currentUser.uid));
+  assert.ok((await getDocsFromServer(list)).docs.some(d=>d.id===groupId));
+  const renamed = watch(sam,groupId,g=>g?.name==="Ciné samedi");
+  await alice.call("renameGroup",{groupId,name:"Ciné samedi"});
+  await renamed;
+  await alice.call("deleteGroup",{groupId});
+});
+
 test("Profils : un seul propriétaire par pseudo, recherche exacte sans divulguer l’e-mail", async () => {
   const a = client("first"), b = client("second");
   await Promise.all([a,b].map(c => createUserWithEmailAndPassword(c.auth,c.email,password)));
@@ -71,4 +93,45 @@ test("Profils : un seul propriétaire par pseudo, recherche exacte sans divulgue
   await rejected(alice.call("setFollow",{username:alice.username,following:true}),"functions/invalid-argument");
   await rejected(getDocsFromServer(collection(alice.db,"handles")),"permission-denied");
   await rejected(setDoc(doc(guest.db,"profiles",guest.auth.currentUser.uid),{username:"hijack"}),"permission-denied");
+});
+
+test("Invitation personnelle : suivi mutuel, notification dans la boîte privée, refus et rejeu", async () => {
+  const {groupId} = await alice.call("createGroup",{name:"Amis"});
+  await follow(alice,guest);
+  await rejected(invite(groupId,guest),"functions/permission-denied");
+  const relation = await follow(guest,alice);
+  assert.equal(relation.friends,true);
+  const inbox = query(collection(guest.db,"invitations"),where("recipientUid","==",guest.auth.currentUser.uid));
+  const delivered = new Promise((resolve,reject) => {
+    const timeout=setTimeout(()=>{stop();reject(new Error("Invitation non reçue"));},20000);
+    const stop=onSnapshot(inbox,snap=>{
+      const received=snap.docs.find(d=>d.get("groupId")===groupId);
+      if(received) {clearTimeout(timeout);stop();resolve(received.data());}
+    },error=>{clearTimeout(timeout);reject(error);});
+  });
+  const {invitationId} = await invite(groupId,guest);
+  assert.equal((await delivered).senderUsername,alice.username);
+  await rejected(getDocFromServer(doc(sam.db,"invitations",invitationId)),"permission-denied");
+  await rejected(respond(sam,invitationId),"functions/permission-denied");
+  await rejected(setDoc(doc(guest.db,"invitations",invitationId),{status:"ACCEPTED"},{merge:true}),"permission-denied");
+  await follow(alice,guest,false);
+  await rejected(respond(guest,invitationId),"functions/failed-precondition");
+  assert.equal((await respond(guest,invitationId,false)).status,"DECLINED");
+  await respond(guest,invitationId,false);
+  await rejected(respond(guest,invitationId),"functions/failed-precondition");
+  await rejected(read(guest,groupId),"permission-denied");
+  await follow(alice,guest);
+});
+
+test("Deux réponses opposées concurrentes n’ajoutent le membre qu’après une acceptation gagnante", async () => {
+  const {groupId}=await alice.call("createGroup",{name:"Concurrence"});
+  const attempts=await Promise.all([invite(groupId),invite(groupId)]);
+  assert.equal(attempts[0].invitationId,attempts[1].invitationId);
+  const id=attempts[0].invitationId;
+  const outcomes=await Promise.allSettled([respond(sam,id),respond(sam,id,false)]);
+  assert.equal(outcomes.filter(r=>r.status==="fulfilled").length,1);
+  const state=(await getDocFromServer(doc(sam.db,"invitations",id))).get("status");
+  const group=await read(alice,groupId);
+  assert.equal(group.members.includes(sam.auth.currentUser.uid),state==="ACCEPTED");
+  assert.equal(group.pendingCount,0);
 });

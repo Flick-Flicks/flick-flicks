@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { caller, db, profiles } from "./common";
+import { caller, db, groupRef, invitations, profiles, readGroup, requireOwner, requireWaiting } from "./common";
 
 export function usernameOf(raw: unknown): string {
   if (typeof raw !== "string" || !/^(?=.*[a-z])[a-z0-9_]{3,24}$/i.test(raw.trim()))
@@ -9,6 +10,9 @@ export function usernameOf(raw: unknown): string {
 }
 const handles = db.collection("handles");
 const connection = (uid: string, other: string) => profiles.doc(uid).collection("connections").doc(other);
+function inviteRef(groupId: string, uid: string) {
+  return invitations.doc(createHash("sha256").update(JSON.stringify([groupId, uid])).digest("hex"));
+}
 async function targetUid(tx: Transaction, rawName: unknown): Promise<string> {
   const target = await tx.get(handles.doc(usernameOf(rawName)));
   if (!target.exists) throw new HttpsError("not-found", "Pseudo introuvable.");
@@ -62,3 +66,58 @@ export const setFollow = onCall(async request => {
     return { username, following, followsYou, friends: following && followsYou };
   });
 });
+
+export const inviteFriend = onCall(async request => {
+  const uid = caller(request);
+  const ref = groupRef(request.data?.groupId);
+  return db.runTransaction(async tx => {
+    const group = readGroup(await tx.get(ref));
+    requireOwner(group, uid);
+    requireWaiting(group);
+    const to = await targetUid(tx, request.data?.username);
+    const doc = inviteRef(ref.id, to);
+    const [edge, invite, profile] = await tx.getAll(connection(uid, to), doc, profiles.doc(uid));
+    if (!(edge.get("following") && edge.get("followsYou")))
+      throw new HttpsError("permission-denied", "Vous devez vous suivre mutuellement.");
+    if (invite.exists) return { invitationId: doc.id, status: invite.get("status") };
+    if (group.members.includes(to)) throw new HttpsError("already-exists", "Cette personne est déjà membre.");
+    // Starting or cancelling a room must expire all outstanding invitations in one transaction.
+    if ((group.pendingCount ?? 0) >= 200) throw new HttpsError("resource-exhausted", "Trop d’invitations en attente.");
+    tx.create(doc, { groupId: ref.id, groupName: group.name, senderUid: uid, senderUsername: profile.get("username"),
+      recipientUid: to, status: "PENDING", createdAt: FieldValue.serverTimestamp() });
+    tx.update(ref, { pendingCount: FieldValue.increment(1) });
+    return { invitationId: doc.id, status: "PENDING" };
+  });
+});
+
+export const respondToInvitation = onCall(async request => {
+  const uid = caller(request);
+  const { invitationId, accept } = request.data ?? {};
+  if (typeof invitationId !== "string" || !/^[a-f0-9]{64}$/.test(invitationId) || typeof accept !== "boolean")
+    throw new HttpsError("invalid-argument", "Invitation ou réponse invalide.");
+  const doc = invitations.doc(invitationId);
+  return db.runTransaction(async tx => {
+    const invite = await tx.get(doc);
+    if (!invite.exists || invite.get("recipientUid") !== uid)
+      throw new HttpsError("permission-denied", "Cette invitation ne t’appartient pas.");
+    const status = accept ? "ACCEPTED" : "DECLINED";
+    const groupId = invite.get("groupId");
+    if (invite.get("status") === status) return { groupId, status };
+    if (invite.get("status") !== "PENDING") throw new HttpsError("failed-precondition", "Cette invitation est terminée.");
+    const ref = groupRef(groupId);
+    const group = readGroup(await tx.get(ref));
+    requireWaiting(group);
+    if (accept) {
+      const edge = await tx.get(connection(uid, invite.get("senderUid")));
+      if (!(edge.get("following") && edge.get("followsYou")))
+        throw new HttpsError("failed-precondition", "Vous devez encore être amis.");
+    }
+    tx.update(ref, { pendingCount: FieldValue.increment(-1), ...(accept ? { members: FieldValue.arrayUnion(uid) } : {}) });
+    tx.update(doc, { status, respondedAt: FieldValue.serverTimestamp() });
+    return { groupId, status };
+  });
+});
+
+export async function pendingInvitations(tx: Transaction, groupId: string) {
+  return (await tx.get(invitations.where("groupId", "==", groupId).where("status", "==", "PENDING"))).docs;
+}

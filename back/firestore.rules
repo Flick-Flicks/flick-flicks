@@ -11,6 +11,9 @@ service cloud.firestore {
         allow read: if request.auth != null && request.auth.uid == uid;
       }
     }
+    match /invitations/{id} {
+      allow read: if request.auth != null && resource.data.recipientUid == request.auth.uid;
+    }
     // Pseudos réservés, compteurs, cache catalogue et appareils sont privés au serveur.
   }
 }
