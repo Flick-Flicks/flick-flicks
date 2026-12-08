@@ -4,6 +4,7 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { caller, db, groupRef, readGroup, requireOwner, requireWaiting } from "./common";
 import { normalizeFilters, regionOf, type Filters } from "./filters";
 import { discoverPage, loadMovies, fixtureMode, tmdbGet } from "./movies";
+import { loadAvailability } from "./availability";
 
 export const tmdb = defineSecret("TMDB_READ_TOKEN");
 async function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
@@ -19,6 +20,19 @@ export function selection(f: Filters, excluded: number[] = []) {
   return loadMovies(token, f, excluded, page => cached(
     "discover/fr/v2/" + JSON.stringify(f) + "/" + page, 900_000, () => discoverPage(token, f, page)));
 }
+export const getMatchAvailability = onCall({ secrets: [tmdb] }, async request => {
+  const uid = caller(request);
+  const group = readGroup(await groupRef(request.data?.groupId).get());
+  if (!group.members.includes(uid)) throw new HttpsError("permission-denied", "Tu ne participes pas à cette soirée.");
+  const movieId = group.matchedMovieId;
+  if (group.status !== "MATCHED" || !movieId) throw new HttpsError("failed-precondition", "La soirée attend un match.");
+  const region = regionOf(group.filters?.region);
+  const token = tmdb.value();
+  const demo = group.catalogSource ? group.catalogSource === "demo" : fixtureMode(token);
+  if (demo) return loadAvailability(movieId, region, token, true);
+  return cached("availability/v1/" + movieId + "/" + region, 86_400_000,
+    () => loadAvailability(movieId, region, token, false));
+});
 interface Option { id: number; name: string }
 export const getCatalogOptions = onCall({ secrets: [tmdb] }, async request => {
   caller(request);

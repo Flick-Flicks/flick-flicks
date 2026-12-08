@@ -7,7 +7,7 @@ import { pendingInvitations } from "./social";
 import { selection, tmdb } from "./catalog";
 import { fixtureMode } from "./movies";
 export { createProfile, searchUser, setFollow, inviteFriend, respondToInvitation } from "./social";
-export { getCatalogOptions, updateGroupFilters } from "./catalog";
+export { getCatalogOptions, updateGroupFilters, getMatchAvailability } from "./catalog";
 
 function nameOf(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.trim().length > 80)

@@ -276,3 +276,22 @@ test("Deuxième tour sans changement de critères, puis fin sans troisième tour
   assert.equal(replay.round,2);
   assert.equal(replay.status,"FINISHED_NO_MATCH");
 });
+
+test("Disponibilité du gagnant : réservée aux membres après le match et limitée au pays de la soirée", async () => {
+  for (const region of ["FR","SE"]) {
+    const {groupId} = await alice.call("createGroup",{name:"Plateformes " + region});
+    const lookup = c => c.call("getMatchAvailability",{groupId});
+    await respond(sam,(await invite(groupId)).invitationId);
+    await rejected(lookup(alice),"functions/failed-precondition");
+    await alice.call("updateGroupFilters",{groupId,filters:{region}});
+    await alice.call("startSession",{groupId});
+    const film = (await read(alice,groupId)).movies[0].movieId;
+    await Promise.all([alice,sam].map(c => vote(c,groupId,film,"like")));
+    await rejected(lookup(guest),"functions/permission-denied");
+    const offers = await lookup(sam);
+    assert.equal(offers.movieId,film);
+    assert.equal(offers.region,region);
+    assert.deepEqual(offers.providers,region === "FR" ? [{id:1,name:"Ciné Démo",type:"flatrate"}] : []);
+    assert.deepEqual(await lookup(alice),offers);
+  }
+});
