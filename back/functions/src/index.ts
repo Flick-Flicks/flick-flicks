@@ -4,6 +4,7 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { caller, db, groupRef, groups, profiles, readGroup, requireOwner, requireWaiting, type Group, type Status } from "./common";
 import { normalizeFilters } from "./filters";
 import { pendingInvitations } from "./social";
+import { selection, tmdb } from "./catalog";
 export { createProfile, searchUser, setFollow, inviteFriend, respondToInvitation } from "./social";
 export { getCatalogOptions, updateGroupFilters } from "./catalog";
 
@@ -12,6 +13,10 @@ function nameOf(value: unknown): string {
     throw new HttpsError("invalid-argument", "Le nom doit contenir de 1 à 80 caractères.");
   return value.trim();
 }
+function outcome(group: Pick<Group, "status" | "matchedMovieId">) {
+  return { status: group.status, matchedMovieId: group.matchedMovieId };
+}
+
 export const createGroup = onCall(async request => {
   const uid = caller(request);
   const name = nameOf(request.data?.name);
@@ -61,5 +66,68 @@ export const deleteGroup = onCall(async request => {
     if (legacyCode) tx.delete(db.collection("invites").doc(legacyCode));
     tx.delete(ref);
     return { deleted: true };
+  });
+});
+
+export const startSession = onCall({ secrets: [tmdb] }, async request => {
+  const uid = caller(request);
+  const ref = groupRef(request.data?.groupId);
+  const check = (group: Group) => {
+    requireOwner(group, uid);
+    if (group.members.length < 2) throw new HttpsError("failed-precondition", "Il faut au moins deux participants.");
+  };
+  const initial = readGroup(await ref.get());
+  check(initial);
+  if (initial.status !== "WAITING") return { ...outcome(initial), movieCount: initial.movies.length };
+  // Avoid calling TMDB a second time if Firestore retries the transaction.
+  const movies = await selection(normalizeFilters(initial.filters));
+  if (!movies.length) throw new HttpsError("failed-precondition", "Aucun film ne correspond. Élargis les filtres.");
+  return db.runTransaction(async tx => {
+    const group = readGroup(await tx.get(ref));
+    check(group);
+    if (group.status !== "WAITING") return { ...outcome(group), movieCount: group.movies.length };
+    if ((group.filterVersion ?? 0) !== (initial.filterVersion ?? 0))
+      throw new HttpsError("aborted", "Les filtres ont changé. Relance la soirée.");
+    const pending = await pendingInvitations(tx, ref.id);
+    for (const invite of pending) tx.update(invite.ref, { status: "EXPIRED" });
+    tx.update(ref, { status: "VOTING", movies, pendingCount: 0 });
+    return { status: "VOTING", matchedMovieId: null, movieCount: movies.length };
+  });
+});
+
+export const submitSwipe = onCall(async request => {
+  const uid = caller(request);
+  const ref = groupRef(request.data?.groupId);
+  const { movieId, choice } = request.data;
+  if (!Number.isSafeInteger(movieId) || movieId <= 0 || (choice !== "like" && choice !== "pass"))
+    throw new HttpsError("invalid-argument", "Film ou choix invalide.");
+  const votes = ref.collection("votes").doc(uid);
+  const tally = ref.collection("tallies").doc(String(movieId));
+  return db.runTransaction(async tx => {
+    const group = readGroup(await tx.get(ref));
+    if (!group.members.includes(uid)) throw new HttpsError("permission-denied", "Tu ne participes pas à la soirée.");
+    const mine = await tx.get(votes);
+    const choices = mine.data()?.choices ?? {};
+    const previous = choices[String(movieId)];
+    if (previous === choice) return outcome(group);
+    if (previous !== undefined) throw new HttpsError("already-exists", "Le vote est définitif.");
+    if (group.status !== "VOTING") throw new HttpsError("failed-precondition", "Le vote est fermé.");
+    if (!group.movies.some(movie => movie.movieId === movieId))
+      throw new HttpsError("invalid-argument", "Film absent de la sélection.");
+    const oldTally = await tx.get(tally);
+    const likes = (oldTally.data()?.likes ?? 0) + (choice === "like" ? 1 : 0);
+    const totalVotes = group.totalVotes + 1;
+    let status: Status = "VOTING";
+    let matchedMovieId: number | null = null;
+    if (likes === group.members.length) {
+      status = "MATCHED";
+      matchedMovieId = movieId;
+    } else if (totalVotes === group.members.length * group.movies.length) {
+      status = "FINISHED_NO_MATCH";
+    }
+    tx.set(votes, { choices: { ...choices, [String(movieId)]: choice } });
+    tx.set(tally, { likes });
+    tx.update(ref, { totalVotes, status, matchedMovieId });
+    return { status, matchedMovieId };
   });
 });
