@@ -40,3 +40,15 @@ export const getCatalogOptions = onCall({ secrets: [tmdb] }, async request => {
   ]);
   return { region, genres, providers };
 });
+export const updateGroupFilters = onCall(async request => {
+  const uid = caller(request);
+  const ref = groupRef(request.data?.groupId);
+  if (request.data?.filters === undefined) throw new HttpsError("invalid-argument","Indique les filtres ou {}.");
+  const filters = normalizeFilters(request.data.filters);
+  return db.runTransaction(async tx => {
+    const group = readGroup(await tx.get(ref));
+    requireOwner(group, uid); requireWaiting(group);
+    tx.update(ref, { filters, filterVersion: (group.filterVersion ?? 0)+1 });
+    return { filters };
+  });
+});
