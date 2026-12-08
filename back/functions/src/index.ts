@@ -1,1 +1,1 @@
-export {};
+export { getCatalogOptions } from "./catalog";
