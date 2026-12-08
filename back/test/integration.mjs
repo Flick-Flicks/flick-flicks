@@ -79,7 +79,6 @@ test("Création, invitation, adhésion en direct, renommage et suppression", asy
   await renamed;
   await alice.call("deleteGroup",{groupId});
 });
-
 test("Accès authentifié, rôles et verrouillage du groupe", async () => {
   const anon = client("anonymous");
   await rejected(anon.call("createGroup",{name:"Anon"}),"functions/unauthenticated");
@@ -93,7 +92,6 @@ test("Accès authentifié, rôles et verrouillage du groupe", async () => {
   assert.deepEqual((await read(sam,groupId)).movies,(await read(alice,groupId)).movies);
   await rejected(alice.call("deleteGroup",{groupId}),"functions/failed-precondition");
 });
-
 test("Votes simultanés, un seul match visible sur les deux appareils, rejeu du dernier vote", async () => {
   const { groupId, movies } = await session();
   const film = movies[0].movieId;
@@ -107,7 +105,6 @@ test("Votes simultanés, un seul match visible sur les deux appareils, rejeu du 
   assert.equal((await read(sam, groupId)).totalVotes, 2);
   await rejected(vote(alice, groupId, movies[1].movieId, "like"), "functions/failed-precondition");
 });
-
 test("Vote privé, doublon, choix définitif, reconnexion et fin sans unanimité", async () => {
   const { groupId, movies } = await session();
   const [first, second] = movies.map(m => m.movieId);
@@ -127,7 +124,6 @@ test("Vote privé, doublon, choix définitif, reconnexion et fin sans unanimité
   assert.deepEqual(await vote(sam, groupId, second, "like"), { status: "FINISHED_NO_MATCH", matchedMovieId: null });
   await signInWithEmailAndPassword(alice.auth, alice.email, password);
 });
-
 test("Règles Firestore, votes et invitations privés, protections côté serveur", async () => {
   const { groupId, movies } = await session();
   await vote(alice, groupId, movies[0].movieId, "like");
@@ -156,7 +152,6 @@ test("Profils : un seul propriétaire par pseudo, recherche exacte sans divulgue
   await rejected(getDocsFromServer(collection(alice.db,"handles")),"permission-denied");
   await rejected(setDoc(doc(guest.db,"profiles",guest.auth.currentUser.uid),{username:"hijack"}),"permission-denied");
 });
-
 test("Invitation personnelle : suivi mutuel, notification dans la boîte privée, refus et rejeu", async () => {
   const {groupId} = await alice.call("createGroup",{name:"Amis"});
   await follow(alice,guest);
@@ -184,7 +179,6 @@ test("Invitation personnelle : suivi mutuel, notification dans la boîte privée
   await rejected(read(guest,groupId),"permission-denied");
   await follow(alice,guest);
 });
-
 test("Une invitation expire quand la soirée démarre ou est annulée", async () => {
   await Promise.all([follow(alice,guest),follow(guest,alice)]);
   for (const action of ["deleteGroup","startSession"]) {
@@ -199,7 +193,6 @@ test("Une invitation expire quand la soirée démarre ou est annulée", async ()
     await rejected(respond(guest,invitationId),"functions/failed-precondition");
   }
 });
-
 test("Filtres : aucune sélection, correction, films communs et verrouillage au démarrage", async () => {
   const {groupId}=await alice.call("createGroup",{name:"Catalogue"});
   await respond(sam,(await invite(groupId)).invitationId);
@@ -213,7 +206,45 @@ test("Filtres : aucune sélection, correction, films communs et verrouillage au 
   assert.deepEqual((await read(sam,groupId)).movies.map(m=>m.movieId),[1]);
   await rejected(alice.call("updateGroupFilters",{groupId,filters:{}}),"functions/failed-precondition");
 });
-
+test("Push : jeton privé, remise simulée au seul destinataire et désinscription", async () => {
+  const {createHash}=await import("node:crypto");
+  const token="fixture-token-"+randomUUID();
+  const key=createHash("sha256").update(token).digest("hex");
+  const serverDoc = async path => fetch("http://"+process.env.FIRESTORE_EMULATOR_HOST+"/v1/projects/"+projectId+"/databases/(default)/documents/"+path,
+    {headers:{Authorization:"Bearer owner"}});
+  await sam.call("setPushDevice",{token,enabled:true});
+  await alice.call("setPushDevice",{token,enabled:false});
+  const device=await (await serverDoc("pushDevices/"+key)).json();
+  assert.equal(device.fields.uid.stringValue,sam.auth.currentUser.uid);
+  await rejected(getDocFromServer(doc(sam.db,"pushDevices",key)),"permission-denied");
+  const {groupId}=await alice.call("createGroup",{name:"Notification"});
+  const {invitationId}=await invite(groupId);
+  let receipt;
+  for(let i=0;i<100;i++) {
+    const res=await serverDoc("invitations/"+invitationId+"/pushReceipts/"+key);
+    if(res.ok){receipt=await res.json();break;}
+    await new Promise(r=>setTimeout(r,200));
+  }
+  assert.equal(receipt?.fields.messageId.stringValue,"emulated-delivery");
+  // An injected transport exercises FCM failure modes that the emulator cannot generate.
+  process.env.GCLOUD_PROJECT = projectId;
+  const {deliverInvitation} = await import("../functions/lib/push.js");
+  const staleToken = "stale-" + randomUUID();
+  await sam.call("setPushDevice",{token:staleToken,enabled:true});
+  const staleKey = createHash("sha256").update(staleToken).digest("hex");
+  await assert.rejects(deliverInvitation(invitationId,async msg=>{
+    assert.equal(msg.token,staleToken);
+    throw Object.assign(new Error("Retry"),{code:"messaging/internal-error"});
+  }),/Retry/);
+  assert.equal((await serverDoc("pushDevices/"+staleKey)).status,200);
+  await deliverInvitation(invitationId,async msg=>{
+    assert.equal(msg.token,staleToken);
+    throw Object.assign(new Error("Uninstalled"),{code:"messaging/registration-token-not-registered"});
+  });
+  assert.equal((await serverDoc("pushDevices/"+staleKey)).status,404);
+  await sam.call("setPushDevice",{token,enabled:false});
+  assert.equal((await serverDoc("pushDevices/"+key)).status,404);
+});
 test("Deux réponses opposées concurrentes n’ajoutent le membre qu’après une acceptation gagnante", async () => {
   const {groupId}=await alice.call("createGroup",{name:"Concurrence"});
   const attempts=await Promise.all([invite(groupId),invite(groupId)]);

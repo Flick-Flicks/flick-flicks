@@ -8,6 +8,7 @@ import { selection, tmdb } from "./catalog";
 import { fixtureMode } from "./movies";
 export { createProfile, searchUser, setFollow, inviteFriend, respondToInvitation } from "./social";
 export { getCatalogOptions, updateGroupFilters, getMatchAvailability } from "./catalog";
+export { setPushDevice, notifyInvitation } from "./push";
 
 function nameOf(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.trim().length > 80)
