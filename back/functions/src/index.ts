@@ -5,6 +5,7 @@ import { caller, db, groupRef, groups, profiles, readGroup, requireOwner, requir
 import { normalizeFilters } from "./filters";
 import { pendingInvitations } from "./social";
 import { selection, tmdb } from "./catalog";
+import { fixtureMode } from "./movies";
 export { createProfile, searchUser, setFollow, inviteFriend, respondToInvitation } from "./social";
 export { getCatalogOptions, updateGroupFilters } from "./catalog";
 
@@ -90,8 +91,36 @@ export const startSession = onCall({ secrets: [tmdb] }, async request => {
       throw new HttpsError("aborted", "Les filtres ont changé. Relance la soirée.");
     const pending = await pendingInvitations(tx, ref.id);
     for (const invite of pending) tx.update(invite.ref, { status: "EXPIRED" });
-    tx.update(ref, { status: "VOTING", movies, pendingCount: 0 });
+    tx.update(ref, { status: "VOTING", round: 1, movies, pendingCount: 0, catalogSource: fixtureMode(tmdb.value()) ? "demo" : "tmdb" });
     return { status: "VOTING", matchedMovieId: null, movieCount: movies.length };
+  });
+});
+
+export const startNextRound = onCall({ secrets: [tmdb] }, async request => {
+  const uid = caller(request);
+  const ref = groupRef(request.data?.groupId);
+  const check = (group: Group) => {
+    requireOwner(group, uid);
+    if (group.round === 2) return { ...outcome(group), round: 2, movieCount: group.movies.length };
+    if (group.status !== "FINISHED_NO_MATCH")
+      throw new HttpsError("failed-precondition", "Le premier tour doit être terminé sans match.");
+    return null;
+  };
+  const initial = readGroup(await ref.get());
+  const previous = check(initial);
+  if (previous) return previous;
+  const filters = normalizeFilters(request.data?.filters === undefined ? initial.filters : request.data.filters);
+  const source = fixtureMode(tmdb.value()) ? "demo" : "tmdb";
+  if (initial.catalogSource && initial.catalogSource !== source)
+    throw new HttpsError("failed-precondition", "Rétablis le catalogue du premier tour avant de relancer.");
+  const movies = await selection(filters, initial.movies.map(movie => movie.movieId));
+  if (!movies.length) throw new HttpsError("failed-precondition", "Aucun nouveau film. Élargis les filtres du deuxième tour.");
+  return db.runTransaction(async tx => {
+    const group = readGroup(await tx.get(ref));
+    const started = check(group);
+    if (started) return started;
+    tx.update(ref, {round:2, movies, filters, catalogSource:source, totalVotes:0, matchedMovieId:null, status:"VOTING"});
+    return {round:2, movieCount:movies.length, status:"VOTING", matchedMovieId:null};
   });
 });
 
@@ -101,11 +130,12 @@ export const submitSwipe = onCall(async request => {
   const { movieId, choice } = request.data;
   if (!Number.isSafeInteger(movieId) || movieId <= 0 || (choice !== "like" && choice !== "pass"))
     throw new HttpsError("invalid-argument", "Film ou choix invalide.");
-  const votes = ref.collection("votes").doc(uid);
-  const tally = ref.collection("tallies").doc(String(movieId));
   return db.runTransaction(async tx => {
     const group = readGroup(await tx.get(ref));
     if (!group.members.includes(uid)) throw new HttpsError("permission-denied", "Tu ne participes pas à la soirée.");
+    const round = group.round === 2 ? ref.collection("rounds").doc("2") : ref;
+    const votes = round.collection("votes").doc(uid);
+    const tally = round.collection("tallies").doc(String(movieId));
     const mine = await tx.get(votes);
     const choices = mine.data()?.choices ?? {};
     const previous = choices[String(movieId)];

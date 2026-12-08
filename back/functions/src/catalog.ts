@@ -3,7 +3,7 @@ import { defineSecret } from "firebase-functions/params";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { caller, db, groupRef, readGroup, requireOwner, requireWaiting } from "./common";
 import { normalizeFilters, regionOf, type Filters } from "./filters";
-import { loadMovies, type Movie, fixtureMode, tmdbGet } from "./movies";
+import { discoverPage, loadMovies, fixtureMode, tmdbGet } from "./movies";
 
 export const tmdb = defineSecret("TMDB_READ_TOKEN");
 async function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
@@ -14,10 +14,10 @@ async function cached<T>(key: string, ttl: number, load: () => Promise<T>): Prom
   await ref.set({ value, until: Date.now()+ttl });
   return value;
 }
-export function selection(f: Filters) {
+export function selection(f: Filters, excluded: number[] = []) {
   const token = tmdb.value();
-  if (fixtureMode(token)) return loadMovies(token, f);
-  return cached<Movie[]>("discover/fr/v1/" + JSON.stringify(f), 900_000, () => loadMovies(token, f));
+  return loadMovies(token, f, excluded, page => cached(
+    "discover/fr/v2/" + JSON.stringify(f) + "/" + page, 900_000, () => discoverPage(token, f, page)));
 }
 interface Option { id: number; name: string }
 export const getCatalogOptions = onCall({ secrets: [tmdb] }, async request => {

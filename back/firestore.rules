@@ -9,6 +9,10 @@ service cloud.firestore {
           && userId in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
         allow list, write: if false;
       }
+      match /rounds/2/votes/{userId} {
+        allow get: if request.auth != null && request.auth.uid == userId
+          && userId in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+      }
     }
     match /profiles/{uid} {
       allow get: if request.auth != null && request.auth.uid == uid;

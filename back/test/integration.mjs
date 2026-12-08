@@ -226,3 +226,53 @@ test("Deux réponses opposées concurrentes n’ajoutent le membre qu’après u
   assert.equal(group.members.includes(sam.auth.currentUser.uid),state==="ACCEPTED");
   assert.equal(group.pendingCount,0);
 });
+
+test("Deuxième tour : filtres élargis, mêmes membres, votes privés isolés, un seul résultat après deux relances", async () => {
+  const {groupId} = await alice.call("createGroup", {name:"Deuxième chance"});
+  await respond(sam, (await invite(groupId)).invitationId);
+  const next = (c, extra = {}) => c.call("startNextRound", {groupId, ...extra});
+  await rejected(next(alice), "functions/failed-precondition");
+  await alice.call("updateGroupFilters", {groupId,filters:{genres:[35]}});
+  await alice.call("startSession", {groupId});
+  await rejected(next(alice), "functions/failed-precondition");
+  const first = await read(alice, groupId);
+  const oldFilm = first.movies[0].movieId;
+  await vote(alice,groupId,oldFilm,"like");
+  await vote(sam,groupId,oldFilm,"pass");
+  await rejected(next(sam), "functions/permission-denied");
+  await rejected(next(alice), "functions/failed-precondition");
+  assert.equal((await read(sam,groupId)).status, "FINISHED_NO_MATCH");
+  const reruns = await Promise.all([next(alice,{filters:{}}),next(alice,{filters:{}})]);
+  assert.deepEqual(reruns[0],reruns[1]);
+  const second = await read(sam,groupId);
+  assert.equal(second.round,2);
+  assert.equal(second.totalVotes,0);
+  assert.deepEqual(second.members,first.members);
+  assert.ok(second.movies.every(m => m.movieId !== oldFilm));
+  await rejected(vote(alice,groupId,oldFilm,"like"),"functions/invalid-argument");
+  const film = second.movies[0].movieId;
+  await vote(alice,groupId,film,"like");
+  const votePath = ["groups",groupId,"rounds","2","votes",alice.auth.currentUser.uid];
+  assert.deepEqual((await getDocFromServer(doc(alice.db,...votePath))).get("choices"),{[film]:"like"});
+  await rejected(getDocFromServer(doc(sam.db,...votePath)),"permission-denied");
+  await rejected(setDoc(doc(alice.db,...votePath),{choices:{}}),"permission-denied");
+  assert.equal((await vote(sam,groupId,film,"like")).status,"MATCHED");
+  assert.equal((await next(alice)).matchedMovieId,film);
+  assert.equal((await read(alice,groupId)).totalVotes,2);
+});
+
+test("Deuxième tour sans changement de critères, puis fin sans troisième tour", async () => {
+  const {groupId,movies} = await session();
+  const rejectMovies = async list => {
+    for (const m of list) await Promise.all([alice,sam].map(c => vote(c,groupId,m.movieId,"pass")));
+  };
+  await rejectMovies(movies);
+  await alice.call("startNextRound",{groupId});
+  const second = await read(alice,groupId);
+  assert.ok(second.movies.length > 0);
+  assert.ok(second.movies.every(m => !movies.some(old => old.movieId === m.movieId)));
+  await rejectMovies(second.movies);
+  const replay = await alice.call("startNextRound",{groupId});
+  assert.equal(replay.round,2);
+  assert.equal(replay.status,"FINISHED_NO_MATCH");
+});

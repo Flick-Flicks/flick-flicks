@@ -14,7 +14,8 @@ export type Status = "WAITING" | "VOTING" | "MATCHED" | "FINISHED_NO_MATCH";
 export interface Group {
   name: string; ownerUid: string; members: string[];
   status: Status; movies: Movie[]; totalVotes: number; matchedMovieId: number | null;
-  filters?: Filters; filterVersion?: number; pendingCount?: number;
+  filters?: Filters; filterVersion?: number; pendingCount?: number; round?: number;
+  catalogSource?: "demo" | "tmdb";
 }
 export function caller(request: CallableRequest): string {
   if (!request.auth) throw new HttpsError("unauthenticated", "Connecte-toi pour continuer.");

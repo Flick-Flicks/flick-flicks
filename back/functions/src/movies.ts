@@ -8,11 +8,16 @@ export interface Movie {
   posterPath: string | null;
 }
 
-// Deux cartes suffisent pour démontrer un match et une soirée sans accord.
-const demo: Movie[] = [
-  { movieId: 1, title: "Le Dernier Tram", overview: "Deux amis ratent le dernier tram et traversent la ville à pied.", posterPath: null },
-  { movieId: 2, title: "La Carte des étoiles", overview: "Une astronome retrouve une carte annotée dans son observatoire.", posterPath: null }
+const demo = [
+  { movieId: 1, title: "Le Dernier Tram", overview: "Deux amis ratent le dernier tram et traversent la ville à pied.", genres:[35,18], minutes:95, year:2024, language:"fr", rating:7.1, regions:["FR"] },
+  { movieId: 2, title: "La Carte des étoiles", overview: "Une astronome retrouve une carte annotée dans son observatoire.", genres:[878], minutes:118, year:2025, language:"ko", rating:8.2, regions:["KR","FR"] },
+  { movieId: 3, title: "Le Quai du matin", overview: "Une photographe retrouve son frère sur le quai d’une petite gare.", genres:[18], minutes:105, year:2023, language:"fr", rating:7.5, regions:["FR"] },
+  { movieId: 4, title: "Signal de nuit", overview: "Une équipe de radio intercepte un signal venu de l’espace.", genres:[878], minutes:110, year:2024, language:"ko", rating:7.8, regions:["KR"] }
 ];
+
+export function demoHasProvider(movieId: number, region: string) {
+  return demo.some(m => m.movieId === movieId && m.regions.includes(region));
+}
 
 export const fixtureMode = (token: string) => process.env.FUNCTIONS_EMULATOR === "true" &&
   (token === "fixture-only" || process.env.GCLOUD_PROJECT === "demo-flick-flicks-tests");
@@ -34,32 +39,45 @@ export async function tmdbGet<T>(token: string, route: string, params: URLSearch
   }
 }
 
-export async function loadMovies(token: string, filters: Filters = normalizeFilters()): Promise<Movie[]> {
+export async function loadMovies(token: string, filters: Filters = normalizeFilters(), excluded: number[] = [],
+  getPage = (page: number) => discoverPage(token, filters, page)): Promise<Movie[]> {
+  const seen = new Set(excluded);
   if (fixtureMode(token)) {
-    const metadata = [
-      { genres:[35,18], minutes:95, year:2024, language:"fr", rating:7.1, regions:["FR"] },
-      { genres:[878], minutes:118, year:2025, language:"ko", rating:8.2, regions:["KR","FR"] }
-    ];
-    return demo.filter((_, i) => {
-      const m = metadata[i];
-      return (!filters.genres.length || filters.genres.some(g => m.genres.includes(g))) &&
+    return demo.filter(m => {
+      return !seen.has(m.movieId) && (!filters.genres.length || filters.genres.some(g => m.genres.includes(g))) &&
         (!filters.maxMinutes || m.minutes <= filters.maxMinutes) && (!filters.yearFrom || m.year >= filters.yearFrom) &&
         (!filters.originalLanguage || m.language === filters.originalLanguage) &&
         (filters.minRating === null || m.rating >= filters.minRating) &&
         (!filters.providers.length || (m.regions.includes(filters.region) && filters.providers.includes(1)));
-    });
+    }).slice(0, 2).map(({movieId,title,overview}) => ({movieId,title,overview,posterPath:null}));
   }
-    const payload = await tmdbGet<{results?: Array<Record<string,unknown>>}>(token, "discover/movie", discoverParams(filters));
-    if (!Array.isArray(payload?.results)) throw new HttpsError("unavailable", "Réponse du catalogue invalide.");
-    const movies = new Map<number, Movie>();
-    for (const item of payload.results ?? []) {
-      if (!item || typeof item.id !== "number" || !Number.isSafeInteger(item.id) || item.id <= 0 ||
-          typeof item.title !== "string" || !item.title.trim()) continue;
-      movies.set(item.id, {
-        movieId: item.id, title: item.title, overview: typeof item.overview === "string" ? item.overview : "",
-        posterPath: typeof item.poster_path === "string" ? item.poster_path : null
-      });
-      if (movies.size === 10) break;
+  const selection: Movie[] = [];
+  // Up to ten films were seen in round one. Usually one or two pages suffice.
+  for (let page = 1; page <= 5; page++) {
+    const result = await getPage(page);
+    for (const movie of result.movies) {
+      if (seen.has(movie.movieId)) continue;
+      seen.add(movie.movieId);
+      selection.push(movie);
+      if (selection.length === 10) return selection;
     }
-    return [...movies.values()];
+    if (page >= result.totalPages) return selection;
+  }
+  if (!selection.length) throw new HttpsError("unavailable", "La recherche de nouveaux films est incomplète. Réessaie ou élargis les filtres.");
+  return selection;
+}
+
+export async function discoverPage(token: string, filters: Filters, page: number) {
+  const params = discoverParams(filters);
+  params.set("page", String(page));
+  const payload = await tmdbGet<{results?: Array<Record<string, unknown>>; total_pages?: number}>(token, "discover/movie", params);
+  if (!Array.isArray(payload?.results)) throw new HttpsError("unavailable", "Réponse du catalogue invalide.");
+  const movies: Movie[] = [];
+  for (const item of payload.results) {
+    if (!item || typeof item.id !== "number" || !Number.isSafeInteger(item.id) || item.id <= 0 ||
+        typeof item.title !== "string" || !item.title.trim()) continue;
+    movies.push({movieId: item.id, title: item.title, overview: typeof item.overview === "string" ? item.overview : "",
+      posterPath: typeof item.poster_path === "string" ? item.poster_path : null});
+  }
+  return {movies, totalPages: payload.total_pages ?? page};
 }

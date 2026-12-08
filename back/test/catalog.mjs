@@ -13,7 +13,21 @@ test("Le catalogue TMDB filtre les fiches incomplètes, déduplique et limite la
   assert.deepEqual(films.map(f => f.movieId), [1,2,3,4,5,6,7,8,9,10]);
   assert.equal(films[0].posterPath, "/affiche.jpg");
 });
+
 test("Une panne de catalogue remonte une erreur temporaire", async t => {
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
   await assert.rejects(loadMovies("test-fictif"), e => e.code === "unavailable");
+});
+
+test("Deuxième tour TMDB : saute les films déjà vus et continue à la page suivante", async t => {
+  const pages = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const page = Number(url.searchParams.get("page"));
+    pages.push(page);
+    const ids = page === 1 ? [1, 2, 2, 3] : [3, 4, 5];
+    return Response.json({total_pages:2, results:ids.map(id => ({id, title:"Film " + id}))});
+  });
+  const movies = await loadMovies("test-fictif", undefined, [1, 2]);
+  assert.deepEqual(movies.map(m => m.movieId), [3, 4, 5]);
+  assert.deepEqual(pages, [1, 2]);
 });
