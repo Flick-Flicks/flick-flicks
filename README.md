@@ -63,6 +63,6 @@ This compiles the TypeScript functions and runs unit and integration tests. The 
 
 ## Android client and source layout
 
-The Firebase backend lives in `back/`. The Kotlin and Jetpack Compose client lives in `front/`. To see a completed match on Android, run the round demo above, open `front/` in Android Studio, install Android SDK Platform 37 and run the app on an Android Virtual Device (API 26 or newer). Sign in as Alice, open **Mes soirées**, then **Deuxième chance**. The Android emulator reaches the host through `10.0.2.2`.
+The Firebase backend lives in `back/`. The Kotlin and Jetpack Compose client lives in `front/` and follows the Figma mock-up. To try it, keep the emulators running, open `front/` in Android Studio (Android SDK Platform 37) and run the app on an Android Virtual Device (API 26 or newer). Sign in as `alice@flick.test` with `Cinema123!`, or create an account with **Sign up**. The app covers sign-up with a username, friends, invitations, filters, swipe voting, the second round and where to watch the winning movie. The Android emulator reaches the host through `10.0.2.2`. See the [Android client guide (French)](front/README.md) for screens and tests.
 
-The current Android demo still displays the older invitation-code flow. Use the terminal demo to exercise username invitations, second-round voting and availability. For function parameters and Firestore subscriptions, see the [backend API reference (French)](back/README.md). The entry point for Cloud Functions is [back/functions/src/index.ts](back/functions/src/index.ts).
+For function parameters and Firestore subscriptions, see the [backend API reference (French)](back/README.md). The entry point for Cloud Functions is [back/functions/src/index.ts](back/functions/src/index.ts).
