@@ -13,6 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import app.flickflicks.data.ProfileState
 import app.flickflicks.ui.components.MessageBanner
+import app.flickflicks.ui.screens.CreateNightScreen
+import app.flickflicks.ui.screens.FriendsScreen
+import app.flickflicks.ui.screens.InvitationsScreen
+import app.flickflicks.ui.screens.LandingScreen
 import app.flickflicks.ui.screens.SignInScreen
 import app.flickflicks.ui.screens.SignUpScreen
 import app.flickflicks.ui.screens.SplashScreen
@@ -43,6 +47,10 @@ fun FlickApp(vm: AppViewModel) {
                 Screen.Welcome -> WelcomeScreen(vm)
                 Screen.SignIn -> SignInScreen(vm)
                 Screen.SignUp -> SignUpScreen(vm)
+                Screen.Landing -> LandingScreen(vm)
+                Screen.CreateNight -> CreateNightScreen(vm)
+                Screen.Friends -> FriendsScreen(vm)
+                is Screen.Invitations -> InvitationsScreen(vm, screen.focusId)
                 else -> SplashScreen()
             }
         }
