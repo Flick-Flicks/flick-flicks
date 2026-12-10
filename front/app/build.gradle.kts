@@ -3,14 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.10"
 }
 android {
-    namespace = "app.flickflicks.demo"
+    namespace = "app.flickflicks"
     compileSdk = 37
     defaultConfig {
-        applicationId = "app.flickflicks.demo"
+        applicationId = "app.flickflicks"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0-demo"
+        versionCode = 2
+        versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
@@ -27,6 +27,7 @@ dependencies {
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-functions")
+    implementation("com.google.firebase:firebase-messaging")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     implementation("io.coil-kt:coil-compose:2.7.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.02.01"))

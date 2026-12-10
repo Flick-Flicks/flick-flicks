@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Flick-Flicks</string>
+    <string name="invitation_channel_id">invitations</string>
+    <string name="invitation_channel_name">Movie night invitations</string>
+</resources>
