@@ -17,6 +17,7 @@ import app.flickflicks.ui.screens.CreateNightScreen
 import app.flickflicks.ui.screens.FriendsScreen
 import app.flickflicks.ui.screens.InvitationsScreen
 import app.flickflicks.ui.screens.LandingScreen
+import app.flickflicks.ui.screens.NightScreen
 import app.flickflicks.ui.screens.SettingsScreen
 import app.flickflicks.ui.screens.SignInScreen
 import app.flickflicks.ui.screens.SignUpScreen
@@ -53,6 +54,7 @@ fun FlickApp(vm: AppViewModel) {
                 Screen.Friends -> FriendsScreen(vm)
                 Screen.Settings -> SettingsScreen(vm)
                 is Screen.Invitations -> InvitationsScreen(vm, screen.focusId)
+                is Screen.Night -> NightScreen(vm, screen.id)
                 else -> SplashScreen()
             }
         }
