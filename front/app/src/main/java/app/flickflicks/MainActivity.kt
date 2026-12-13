@@ -29,7 +29,7 @@ import app.flickflicks.model.GroupStatus
 import app.flickflicks.navigation.Destination
 import app.flickflicks.navigation.FlickApp
 import app.flickflicks.navigation.FlickViewModel
-import app.flickflicks.notifications.InboxNotificationObserver
+import app.flickflicks.notifications.observeDeviceInbox
 import app.flickflicks.notifications.InvitationNotifications
 import app.flickflicks.ui.theme.FlickTheme
 import kotlinx.coroutines.CancellationException
@@ -54,14 +54,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         InvitationNotifications.createChannel(this)
         openNotification(intent)
-        lifecycleScope.launch {
-            val observer = InboxNotificationObserver(
-                isLocal = repository.isLocal,
-                enqueue = { uid, id, friend -> InvitationNotifications.enqueue(applicationContext, uid, id, friend) },
-                cancel = { id -> InvitationNotifications.cancel(applicationContext, id) },
-            )
-            model.state.collect { observer.update(it, InvitationNotifications.appVisible) }
-        }
+        observeDeviceInbox(repository, model)
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             LaunchedEffect(state.session?.uid) {

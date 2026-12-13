@@ -1,39 +1,48 @@
 package app.flickflicks.notifications
 
+import app.flickflicks.model.Connection
 import app.flickflicks.navigation.FlickUiState
 
-/** The local inbox delivers both types. FCM handles remote friend requests and background lobby invitations. */
+internal data class InboxSnapshot(
+    val uid: String?,
+    val enabled: Boolean,
+    val friends: Set<String>?,
+    val invites: Set<String>?,
+)
+
+internal fun List<Connection>.pendingFriendTags(uid: String): Set<String> =
+    filter { it.followsYou && !it.following }.mapNotNull { it.uid?.let { sender -> friendNotificationTag(uid, sender) } }.toSet()
+
 internal class InboxNotificationObserver(
     private val isLocal: Boolean,
     private val enqueue: (uid: String, id: String, friend: Boolean) -> Unit,
     private val cancel: (id: String) -> Unit,
 ) {
-    private var previous: FlickUiState? = null
+    private var previous: InboxSnapshot? = null
 
-    fun update(current: FlickUiState, appVisible: Boolean) {
-        val old = previous
-        previous = current
-        val uid = old?.session?.uid ?: return
-        val sameAccount = current.session?.uid == uid
-        if (!sameAccount || (old.notificationsEnabled && !current.notificationsEnabled)) {
-            friendIds(old, uid).forEach(cancel)
-            old.invitations.forEach { cancel(it.id) }
-            return
-        }
-        val enabled = old.notificationsEnabled && current.notificationsEnabled
-        if (old.connectionsLoaded && current.connectionsLoaded && old.connections !== current.connections) {
-            changes(uid, friendIds(old, uid), friendIds(current, uid), friend = true, deliver = enabled && isLocal)
-        }
-        if (!old.invitationsLoading && !current.invitationsLoading && old.invitations !== current.invitations) {
-            changes(uid, old.invitations.map { it.id }.toSet(), current.invitations.map { it.id }.toSet(),
-                friend = false, deliver = enabled && (isLocal || appVisible))
-        }
+    fun update(state: FlickUiState, appVisible: Boolean) {
+        val uid = state.session?.uid
+        update(InboxSnapshot(uid, state.notificationsEnabled,
+            if (uid != null && state.connectionsLoaded) state.connections.pendingFriendTags(uid) else null,
+            if (!state.invitationsLoading) state.invitations.map { it.id }.toSet() else null), appVisible)
     }
 
-    private fun friendIds(state: FlickUiState, uid: String): Set<String> =
-        state.followRequests.mapNotNull { it.uid?.let { sender -> friendNotificationTag(uid, sender) } }.toSet()
+    fun update(current: InboxSnapshot, appVisible: Boolean) {
+        val old = previous
+        previous = current
+        val uid = old?.uid ?: return
+        if (current.uid != uid || (old.enabled && !current.enabled)) {
+            old.friends.orEmpty().forEach(cancel)
+            old.invites.orEmpty().forEach(cancel)
+            return
+        }
+        val enabled = old.enabled && current.enabled
+        changes(uid, old.friends, current.friends, friend = true, deliver = enabled && isLocal)
+        changes(uid, old.invites, current.invites, friend = false, deliver = enabled && (isLocal || appVisible))
+    }
 
-    private fun changes(uid: String, before: Set<String>, after: Set<String>, friend: Boolean, deliver: Boolean) {
+    private fun changes(uid: String, before: Set<String>?, after: Set<String>?, friend: Boolean, deliver: Boolean) {
+        if (before == null || after == null || before == after) return
         for (id in before - after) cancel(id)
         if (deliver) for (id in after - before) enqueue(uid, id, friend)
     }

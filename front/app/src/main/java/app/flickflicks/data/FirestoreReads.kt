@@ -29,10 +29,11 @@ internal fun <T> DocumentReference.observe(
     awaitClose { listener.remove() }
 }
 
-internal fun <T> Query.observe(decode: (QuerySnapshot) -> T): Flow<T> = callbackFlow {
-    val listener = addSnapshotListener { snapshot, error ->
+internal fun <T> Query.observe(serverOnly: Boolean = false, decode: (QuerySnapshot) -> T): Flow<T> = callbackFlow {
+    val metadata = if (serverOnly) MetadataChanges.INCLUDE else MetadataChanges.EXCLUDE
+    val listener = addSnapshotListener(metadata) { snapshot, error ->
         if (error != null) close(error)
-        else if (snapshot != null) runCatching { decode(snapshot) }
+        else if (snapshot != null && (!serverOnly || !snapshot.metadata.isFromCache)) runCatching { decode(snapshot) }
             .onSuccess { trySend(it) }
             .onFailure { close(it) }
     }

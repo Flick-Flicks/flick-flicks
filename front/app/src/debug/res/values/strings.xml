@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Flick-Flicks Local</string>
+    <string name="local_inbox_channel">Flick-Flicks Local notifications</string>
+    <string name="local_inbox_listening">Listening for friend requests and lobby invitations.</string>
 </resources>

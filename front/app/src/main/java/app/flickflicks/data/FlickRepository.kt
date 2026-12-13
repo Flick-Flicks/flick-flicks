@@ -102,13 +102,13 @@ class FlickRepository private constructor(
         snapshot.getString("username")?.let(::Profile)
     }
 
-    fun connections(uid: String): Flow<List<Connection>> =
-        profiles.document(uid).collection("connections").observe { snapshot ->
+    fun connections(uid: String, serverOnly: Boolean = false): Flow<List<Connection>> =
+        profiles.document(uid).collection("connections").observe(serverOnly) { snapshot ->
             snapshot.documents.mapNotNull { it.data?.toConnection(it.id) }.sortedBy { it.username }
         }
 
-    fun invitations(uid: String): Flow<List<Invitation>> =
-        invitations.whereEqualTo("recipientUid", uid).whereEqualTo("status", "PENDING").observe { snapshot ->
+    fun invitations(uid: String, serverOnly: Boolean = false): Flow<List<Invitation>> =
+        invitations.whereEqualTo("recipientUid", uid).whereEqualTo("status", "PENDING").observe(serverOnly) { snapshot ->
             snapshot.documents.sortedByDescending { it.getTimestamp("createdAt") }
                 .mapNotNull { it.toInvitation() }
         }
