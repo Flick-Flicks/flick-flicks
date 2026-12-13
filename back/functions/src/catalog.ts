@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { defineSecret } from "firebase-functions/params";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { caller, db, groupRef, readGroup, requireOwner, requireWaiting } from "./common";
+import { caller, db, groupRef, readGroup, requireOwner, requireWaiting, updateGroup } from "./common";
 import { normalizeFilters, regionOf, type Filters } from "./filters";
 import { discoverPage, loadMovies, fixtureMode, tmdbGet } from "./movies";
 import { loadAvailability } from "./availability";
+import { catalogLanguage, readMovieGenreCatalog, type CatalogOption } from "./movie-genres";
 
 export const tmdb = defineSecret("TMDB_READ_TOKEN");
 async function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
@@ -33,26 +34,23 @@ export const getMatchAvailability = onCall({ secrets: [tmdb] }, async request =>
   return cached("availability/v1/" + movieId + "/" + region, 86_400_000,
     () => loadAvailability(movieId, region, token, false));
 });
-interface Option { id: number; name: string }
 export const getCatalogOptions = onCall({ secrets: [tmdb] }, async request => {
   caller(request);
   const region = regionOf(request.data?.region);
+  const language = catalogLanguage(request.data?.language);
   const token = tmdb.value();
-  if (fixtureMode(token)) return { region, genres: [{id:35,name:"Comédie"},{id:18,name:"Drame"},{id:878,name:"Science-fiction"}],
-    providers: ["FR","KR"].includes(region) ? [{id:1,name:"Ciné Démo"}] : [] };
-  const [genres, providers] = await Promise.all([
-    cached<Option[]>("genres/fr/v1", 86_400_000, async () => {
-      const data = await tmdbGet<{genres: Option[]}>(token, "genre/movie/list", new URLSearchParams({language:"fr-FR"}));
-      if (!Array.isArray(data.genres)) throw new HttpsError("unavailable", "Liste des genres indisponible.");
-      return data.genres.map((g: {id:number;name:string}) => ({id:g.id,name:g.name}));
-    }),
-    cached<Option[]>("providers/fr/v1/" + region, 86_400_000, async () => {
-      const data = await tmdbGet<{results: {provider_id:number;provider_name:string}[]}>(token, "watch/providers/movie", new URLSearchParams({language:"fr-FR",watch_region:region}));
-      if (!Array.isArray(data.results)) throw new HttpsError("unavailable", "Liste des plateformes indisponible.");
-      return data.results.map((p: {provider_id:number;provider_name:string}) => ({id:p.provider_id,name:p.provider_name}));
-    })
+  const demo = fixtureMode(token);
+  const [catalog, providers] = await Promise.all([
+    readMovieGenreCatalog(db, token, language, demo),
+    demo ? (["FR", "KR"].includes(region) ? [{id:1, name:"Ciné Démo"}] : []) :
+      cached<CatalogOption[]>(`providers/${language}/${region}`, 86_400_000, async () => {
+        const data = await tmdbGet<{results: {provider_id:number;provider_name:string}[]}>(token,
+          "watch/providers/movie", new URLSearchParams({language, watch_region:region}));
+        if (!Array.isArray(data?.results)) throw new HttpsError("unavailable", "Liste des plateformes indisponible.");
+        return data.results.map(p => ({id:p.provider_id, name:p.provider_name}));
+      })
   ]);
-  return { region, genres, providers };
+  return { region, genres: catalog.genres, providers };
 });
 export const updateGroupFilters = onCall(async request => {
   const uid = caller(request);
@@ -62,7 +60,7 @@ export const updateGroupFilters = onCall(async request => {
   return db.runTransaction(async tx => {
     const group = readGroup(await tx.get(ref));
     requireOwner(group, uid); requireWaiting(group);
-    tx.update(ref, { filters, filterVersion: (group.filterVersion ?? 0)+1 });
+    updateGroup(tx, ref, { filters, filterVersion: (group.filterVersion ?? 0)+1 });
     return { filters };
   });
 });

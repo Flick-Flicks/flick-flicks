@@ -1,11 +1,12 @@
 import { HttpsError } from "firebase-functions/v2/https";
-import { demoHasProvider, tmdbGet } from "./movies";
+import { demoHasProvider } from "./demo-movies";
+import { tmdbGet } from "./movies";
 
 const offerTypes = ["flatrate", "free", "ads", "rent", "buy"] as const;
 export async function loadAvailability(movieId: number, region: string, token: string, demo: boolean) {
   if (demo) {
     const providers = demoHasProvider(movieId, region) ? [{id:1, name:"Ciné Démo", type:"flatrate"}] : [];
-    return {movieId, region, providers, link:null, attribution:"Catalogue de démonstration"};
+    return {movieId, region, providers, link:null, attribution:"Demo catalogue"};
   }
   const data = await tmdbGet<{results?: Record<string, Record<string, unknown>>}>(
     token, "movie/" + movieId + "/watch/providers", new URLSearchParams());

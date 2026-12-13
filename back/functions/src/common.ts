@@ -1,8 +1,12 @@
+import { setGlobalOptions } from "firebase-functions/v2";
 import { initializeApp } from "firebase-admin/app";
-import { getFirestore, type DocumentSnapshot } from "firebase-admin/firestore";
+import { FieldValue, getFirestore, type DocumentReference, type DocumentSnapshot, type Transaction, type UpdateData } from "firebase-admin/firestore";
 import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
 import type { Movie } from "./movies";
 import type { Filters } from "./filters";
+
+export const functionRegion = process.env.FUNCTIONS_EMULATOR === "true" ? "us-central1" : "asia-northeast3";
+setGlobalOptions({ region: functionRegion });
 
 initializeApp();
 export const db = getFirestore();
@@ -14,9 +18,15 @@ export type Status = "WAITING" | "VOTING" | "MATCHED" | "FINISHED_NO_MATCH";
 export interface Group {
   name: string; ownerUid: string; members: string[];
   status: Status; movies: Movie[]; totalVotes: number; matchedMovieId: number | null;
+  revision?: number;
   filters?: Filters; filterVersion?: number; pendingCount?: number; round?: number;
   catalogSource?: "demo" | "tmdb";
 }
+// Every mutation advances the same counter as the data, including on pre-revision groups.
+export function updateGroup(tx: Transaction, ref: DocumentReference, changes: UpdateData<Group>) {
+  tx.update(ref, { ...changes, revision: FieldValue.increment(1) });
+}
+
 export function caller(request: CallableRequest): string {
   if (!request.auth) throw new HttpsError("unauthenticated", "Connecte-toi pour continuer.");
   return request.auth.uid;

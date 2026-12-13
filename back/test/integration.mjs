@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteApp, initializeApp } from "firebase/app";
-import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { connectAuthEmulator, createUserWithEmailAndPassword, deleteUser, getAuth, signInWithCustomToken, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot, query, setDoc, terminate, where } from "firebase/firestore";
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from "firebase/functions";
 import { randomUUID } from "node:crypto";
@@ -51,19 +51,23 @@ function watch(c, id, condition) {
 const follow = (a,b,following=true) => a.call("setFollow", {username:b.username, following});
 const invite = (groupId, to=sam) => alice.call("inviteFriend", {groupId, username:to.username});
 const respond = (c, invitationId, accept=true) => c.call("respondToInvitation", {invitationId, accept});
-async function session() {
-  const { groupId } = await alice.call("createGroup", { name: "Deux cinéphiles" });
+async function session(filters = {}) {
+  const { groupId } = await alice.call("createGroup", { name: "Deux cinéphiles", filters });
   await respond(sam, (await invite(groupId)).invitationId);
   await alice.call("startSession", { groupId });
   return { groupId, movies: (await read(alice, groupId)).movies };
 }
 
 test("Création, invitation, adhésion en direct, renommage et suppression", async () => {
-  const args = {name:"Ciné vendredi", requestId:randomUUID()};
+  const args = {name:"Ciné vendredi", requestId:randomUUID(), filters:{genres:[18], region:"kr"}};
   const created = await alice.call("createGroup", args);
-  assert.deepEqual(await alice.call("createGroup",args), created);
+  assert.deepEqual(await alice.call("createGroup", {...args, filters:{}}), created);
   assert.equal(created.inviteCode, undefined);
   const {groupId} = created;
+  const initialGroup = await read(alice, groupId);
+  assert.deepEqual(initialGroup.filters.genres, [18]);
+  assert.equal(initialGroup.filters.region, "KR");
+  assert.equal(initialGroup.filterVersion, 0);
   await rejected(read(sam,groupId),"permission-denied");
   const {invitationId} = await invite(groupId);
   assert.equal((await invite(groupId)).invitationId,invitationId);
@@ -78,11 +82,53 @@ test("Création, invitation, adhésion en direct, renommage et suppression", asy
   await alice.call("renameGroup",{groupId,name:"Ciné samedi"});
   await renamed;
   await alice.call("deleteGroup",{groupId});
+  assert.deepEqual(await alice.call("deleteGroup",{groupId}), {deleted:true});
+  await rejected(alice.call("createGroup", args), "functions/failed-precondition");
+  await rejected(respond(sam, invitationId), "functions/failed-precondition");
+});
+test("Rattrapage du lobby par révision, adhésion et votes privés", async () => {
+  const {groupId} = await alice.call("createGroup", {name:"Synchronisation"});
+  const fetchRoom = (c, knownRevision) => c.call("getLobbyState", {groupId, knownRevision});
+  await rejected(fetchRoom(client("offline")), "functions/unauthenticated");
+  await rejected(fetchRoom(alice, -1), "functions/invalid-argument");
+  const initial = await fetchRoom(alice);
+  assert.equal(initial.group.revision, initial.revision);
+  assert.deepEqual(await fetchRoom(alice, initial.revision), {revision:initial.revision});
+  const invitation = await invite(groupId);
+  const pending = await fetchRoom(alice, initial.revision);
+  assert.ok(pending.revision > initial.revision);
+  assert.equal(pending.group.pendingCount, 1);
+  assert.equal(pending.sent[0].status, "PENDING");
+  await rejected(fetchRoom(sam, pending.revision), "functions/permission-denied");
+  await respond(sam, invitation.invitationId);
+  const joined = await fetchRoom(alice, pending.revision);
+  assert.ok(joined.revision > pending.revision);
+  assert.equal(joined.group.pendingCount, 0);
+  assert.equal(joined.group.members.length, 2);
+  assert.deepEqual(joined.sent, [{recipientUid:sam.auth.currentUser.uid, status:"ACCEPTED"}]);
+  assert.equal((await fetchRoom(sam)).sent, undefined);
+  await rejected(fetchRoom(guest), "functions/permission-denied");
+
+  await alice.call("startSession", {groupId});
+  const started = await fetchRoom(sam, joined.revision);
+  assert.equal(started.group.status, "VOTING");
+  const first = started.group.movies[0].movieId;
+  await vote(alice, groupId, first, "like");
+  const mine = await fetchRoom(alice, started.revision);
+  assert.deepEqual(mine.votedIds, [first]);
+  assert.deepEqual((await fetchRoom(sam)).votedIds, []);
+  await vote(sam, groupId, first, "like");
+  const matched = await fetchRoom(alice, mine.revision);
+  assert.equal(matched.group.status, "MATCHED");
+  assert.equal(matched.group.matchedMovieId, first);
+  await alice.call("deleteGroup", {groupId});
+  await rejected(fetchRoom(sam, matched.revision), "functions/not-found");
 });
 test("Accès authentifié, rôles et verrouillage du groupe", async () => {
   const anon = client("anonymous");
   await rejected(anon.call("createGroup",{name:"Anon"}),"functions/unauthenticated");
   await rejected(alice.call("createGroup",{name:"  "}),"functions/invalid-argument");
+  await rejected(alice.call("createGroup",{name:"Filtre invalide", filters:{genres:[-1]}}),"functions/invalid-argument");
   const {groupId} = await alice.call("createGroup",{name:"Privé"});
   await rejected(alice.call("startSession",{groupId}),"functions/failed-precondition");
   await respond(sam,(await invite(groupId)).invitationId);
@@ -90,7 +136,9 @@ test("Accès authentifié, rôles et verrouillage du groupe", async () => {
     await rejected(sam.call(name,{groupId,name:"Refus",filters:{}}),"functions/permission-denied");
   await Promise.all([alice.call("startSession",{groupId}),alice.call("startSession",{groupId})]);
   assert.deepEqual((await read(sam,groupId)).movies,(await read(alice,groupId)).movies);
-  await rejected(alice.call("deleteGroup",{groupId}),"functions/failed-precondition");
+  await rejected(sam.call("deleteGroup",{groupId}),"functions/permission-denied");
+  await alice.call("deleteGroup",{groupId});
+  await rejected(read(sam, groupId), "permission-denied");
 });
 test("Votes simultanés, un seul match visible sur les deux appareils, rejeu du dernier vote", async () => {
   const { groupId, movies } = await session();
@@ -106,7 +154,8 @@ test("Votes simultanés, un seul match visible sur les deux appareils, rejeu du 
   await rejected(vote(alice, groupId, movies[1].movieId, "like"), "functions/failed-precondition");
 });
 test("Vote privé, doublon, choix définitif, reconnexion et fin sans unanimité", async () => {
-  const { groupId, movies } = await session();
+  const { groupId, movies } = await session({originalLanguage:"ko", yearFrom:2024});
+  assert.equal(movies.length, 2);
   const [first, second] = movies.map(m => m.movieId);
   await rejected(vote(alice, groupId, 9999, "like"), "functions/invalid-argument");
   await rejected(vote(alice, groupId, first, "maybe"), "functions/invalid-argument");
@@ -168,12 +217,19 @@ test("Invitation personnelle : suivi mutuel, notification dans la boîte privée
   });
   const {invitationId} = await invite(groupId,guest);
   assert.equal((await delivered).senderUsername,alice.username);
+  const sent = query(collection(alice.db, "invitations"),
+    where("senderUid", "==", alice.auth.currentUser.uid), where("groupId", "==", groupId));
+  const sentStatus = async () => (await getDocsFromServer(sent)).docs.map(snapshot => snapshot.get("status"));
+  assert.deepEqual(await sentStatus(), ["PENDING"]);
+  await rejected(getDocsFromServer(collection(alice.db, "invitations")), "permission-denied");
+  await rejected(setDoc(doc(alice.db,"invitations",invitationId),{status:"ACCEPTED"},{merge:true}),"permission-denied");
   await rejected(getDocFromServer(doc(sam.db,"invitations",invitationId)),"permission-denied");
   await rejected(respond(sam,invitationId),"functions/permission-denied");
   await rejected(setDoc(doc(guest.db,"invitations",invitationId),{status:"ACCEPTED"},{merge:true}),"permission-denied");
   await follow(alice,guest,false);
   await rejected(respond(guest,invitationId),"functions/failed-precondition");
   assert.equal((await respond(guest,invitationId,false)).status,"DECLINED");
+  assert.deepEqual(await sentStatus(), ["DECLINED"]);
   await respond(guest,invitationId,false);
   await rejected(respond(guest,invitationId),"functions/failed-precondition");
   await rejected(read(guest,groupId),"permission-denied");
@@ -197,11 +253,17 @@ test("Filtres : aucune sélection, correction, films communs et verrouillage au 
   const {groupId}=await alice.call("createGroup",{name:"Catalogue"});
   await respond(sam,(await invite(groupId)).invitationId);
   const options=await alice.call("getCatalogOptions",{region:"fr"});
-  assert.ok(options.genres.some(g=>g.id===35));
+  assert.equal(options.genres.length, 19);
+  assert.equal(options.genres.find(g => g.id === 35)?.name, "Comédie");
+  const english = await sam.call("getCatalogOptions", {region:"KR", language:"en-US"});
+  assert.equal(english.genres.find(g => g.id === 35)?.name, "Comedy");
+  assert.deepEqual(options.genres.map(g => g.id), english.genres.map(g => g.id));
+  await rejected(sam.call("getCatalogOptions", {language:"invalid"}), "functions/invalid-argument");
+  await rejected(setDoc(doc(sam.db, "movieCatalog", "genres-en-US"), {genres:[]}), "permission-denied");
   await alice.call("updateGroupFilters",{groupId,filters:{maxMinutes:5}});
   await rejected(alice.call("startSession",{groupId}),"functions/failed-precondition");
   assert.equal((await read(sam,groupId)).status,"WAITING");
-  await alice.call("updateGroupFilters",{groupId,filters:{genres:[35,35],maxMinutes:100,region:"fr",providers:[1]}});
+  await alice.call("updateGroupFilters",{groupId,filters:{genres:[35,35],maxMinutes:100,yearFrom:2024,region:"fr",providers:[1]}});
   assert.equal((await alice.call("startSession",{groupId})).movieCount,1);
   assert.deepEqual((await read(sam,groupId)).movies.map(m=>m.movieId),[1]);
   await rejected(alice.call("updateGroupFilters",{groupId,filters:{}}),"functions/failed-precondition");
@@ -263,7 +325,7 @@ test("Deuxième tour : filtres élargis, mêmes membres, votes privés isolés, 
   await respond(sam, (await invite(groupId)).invitationId);
   const next = (c, extra = {}) => c.call("startNextRound", {groupId, ...extra});
   await rejected(next(alice), "functions/failed-precondition");
-  await alice.call("updateGroupFilters", {groupId,filters:{genres:[35]}});
+  await alice.call("updateGroupFilters", {groupId,filters:{genres:[35],yearFrom:2024}});
   await alice.call("startSession", {groupId});
   await rejected(next(alice), "functions/failed-precondition");
   const first = await read(alice, groupId);
@@ -277,6 +339,7 @@ test("Deuxième tour : filtres élargis, mêmes membres, votes privés isolés, 
   assert.deepEqual(reruns[0],reruns[1]);
   const second = await read(sam,groupId);
   assert.equal(second.round,2);
+  assert.equal(second.movies.length,50);
   assert.equal(second.totalVotes,0);
   assert.deepEqual(second.members,first.members);
   assert.ok(second.movies.every(m => m.movieId !== oldFilm));
@@ -290,12 +353,34 @@ test("Deuxième tour : filtres élargis, mêmes membres, votes privés isolés, 
   assert.equal((await vote(sam,groupId,film,"like")).status,"MATCHED");
   assert.equal((await next(alice)).matchedMovieId,film);
   assert.equal((await read(alice,groupId)).totalVotes,2);
+  await alice.call("deleteGroup", { groupId });
+  const paths = [
+    "groups/" + groupId,
+    "groups/" + groupId + "/votes/" + alice.auth.currentUser.uid,
+    "groups/" + groupId + "/tallies/" + oldFilm,
+    votePath.join("/"),
+    "groups/" + groupId + "/rounds/2/tallies/" + film,
+  ];
+  const root = `http://${dbHost}:${dbPort}/v1/projects/${projectId}/databases/(default)/documents/`;
+  const deadline = Date.now() + 40_000;
+  let statuses;
+  do {
+    statuses = await Promise.all(paths.map(async path =>
+      (await fetch(root + path, {headers: {Authorization: "Bearer owner"}})).status));
+    if (statuses.every(status => status === 404)) break;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  } while (Date.now() < deadline);
+  assert.deepEqual(statuses, paths.map(() => 404), "Le nettoyage retire les votes et les décomptes des deux tours.");
 });
 
 test("Deuxième tour sans changement de critères, puis fin sans troisième tour", async () => {
   const {groupId,movies} = await session();
   const rejectMovies = async list => {
-    for (const m of list) await Promise.all([alice,sam].map(c => vote(c,groupId,m.movieId,"pass")));
+    assert.equal(list.length, 50);
+    for (const movie of list) {
+      await vote(alice, groupId, movie.movieId, "pass");
+      await vote(sam, groupId, movie.movieId, "pass");
+    }
   };
   await rejectMovies(movies);
   await alice.call("startNextRound",{groupId});
@@ -325,4 +410,58 @@ test("Disponibilité du gagnant : réservée aux membres après le match et limi
     assert.deepEqual(offers.providers,region === "FR" ? [{id:1,name:"Ciné Démo",type:"flatrate"}] : []);
     assert.deepEqual(await lookup(alice),offers);
   }
+});
+
+
+test("Connexion par pseudo sans divulgation de l’e-mail et suppression d’un membre actif", async () => {
+  const owner = client("departing");
+  await createUserWithEmailAndPassword(owner.auth, owner.email, password);
+  const uid = owner.auth.currentUser.uid;
+  await owner.call("createProfile", {username:owner.username});
+  await signOut(owner.auth);
+  await rejected(owner.call("signInWithUsername", {username:owner.username, password:"wrong-password"}),
+    "functions/unauthenticated");
+  await rejected(owner.call("signInWithUsername", {username:"missing" + randomUUID().slice(0,8), password}),
+    "functions/unauthenticated");
+  const credentials = await owner.call("signInWithUsername", {username:owner.username.toUpperCase(), password});
+  assert.deepEqual(Object.keys(credentials), ["token"]);
+  await signInWithCustomToken(owner.auth, credentials.token);
+  assert.equal(owner.auth.currentUser.uid, uid);
+
+  await Promise.all([follow(owner,alice), follow(alice,owner), follow(owner,sam), follow(sam,owner)]);
+  const {groupId} = await owner.call("createGroup", {name:"Soirée après un départ"});
+  for (const member of [alice, sam]) {
+    const {invitationId} = await owner.call("inviteFriend", {groupId, username:member.username});
+    await respond(member, invitationId);
+  }
+  await owner.call("startSession", {groupId});
+  const movieId = (await read(alice, groupId)).movies[0].movieId;
+  await vote(owner, groupId, movieId, "pass");
+  await Promise.all([vote(alice,groupId,movieId,"like"), vote(sam,groupId,movieId,"like")]);
+  const resolved = watch(alice, groupId, group => group?.status === "MATCHED");
+  await deleteUser(owner.auth.currentUser);
+  const matched = await resolved;
+  assert.equal(matched.matchedMovieId, movieId);
+  assert.equal(matched.ownerUid, alice.auth.currentUser.uid);
+  assert.deepEqual(matched.members, [alice.auth.currentUser.uid, sam.auth.currentUser.uid]);
+  await rejected(alice.call("searchUser", {username:owner.username}), "functions/not-found");
+});
+
+test("Friend requests can be declined, sent again and accepted without duplicate effects", async () => {
+  const sender = client("sender"), receiver = client("receiver");
+  for (const c of [sender, receiver]) {
+    await createUserWithEmailAndPassword(c.auth, c.email, password);
+    await c.call("createProfile", {username:c.username});
+  }
+  const respond = accept => receiver.call("respondToFriendRequest", {username:sender.username, accept});
+  const edge = () => sender.call("searchUser", {username:receiver.username});
+  await follow(sender, receiver);
+  await respond(false);
+  await respond(false);
+  assert.equal((await edge()).following, false);
+  await follow(sender, receiver);
+  await respond(true);
+  await respond(false);
+  const accepted = await edge();
+  assert.ok(accepted.following && accepted.followsYou);
 });

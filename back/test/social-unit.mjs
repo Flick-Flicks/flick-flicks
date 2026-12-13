@@ -22,6 +22,7 @@ test("Les filtres sont validés, normalisés et sérialisés sans ambiguïté",(
 test("La notification Android contient une cible stable et le lien vers l’invitation",()=>{
   const msg=invitationMessage("appareil-essai","invitation-1","g1");
   assert.equal(msg.android.notification.tag,"invitation-1"); assert.equal(msg.token,"appareil-essai");
+  assert.equal(msg.android.notification.channelId,"lobby_invitations");
   assert.deepEqual(msg.data,{type:"groupInvitation",invitationId:"invitation-1",groupId:"g1"});
   assert.ok(msg.notification.title && msg.notification.body);
   assert.equal(invalidToken("messaging/registration-token-not-registered"),true);

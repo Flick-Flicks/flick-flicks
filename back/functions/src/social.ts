@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { caller, db, groupRef, invitations, profiles, readGroup, requireOwner, requireWaiting } from "./common";
+import { caller, db, groupRef, invitations, profiles, readGroup, requireOwner, requireWaiting, updateGroup } from "./common";
 
 export function usernameOf(raw: unknown): string {
   if (typeof raw !== "string" || !/^(?=.*[a-z])[a-z0-9_]{3,24}$/i.test(raw.trim()))
@@ -23,7 +23,8 @@ export const createProfile = onCall(async request => {
   const uid = caller(request);
   const username = usernameOf(request.data?.username);
   return db.runTransaction(async tx => {
-    const [profile, handle] = await tx.getAll(profiles.doc(uid), handles.doc(username));
+    const [profile, handle, deleted] = await tx.getAll(profiles.doc(uid), handles.doc(username), db.collection("deletedAccounts").doc(uid));
+    if (deleted.exists) throw new HttpsError("unauthenticated", "Ce compte a été supprimé.");
     if (profile.exists) {
       if (profile.get("username") !== username) throw new HttpsError("failed-precondition", "Ce compte a déjà un pseudo.");
       return { username };
@@ -67,6 +68,30 @@ export const setFollow = onCall(async request => {
   });
 });
 
+export const respondToFriendRequest = onCall(async request => {
+  const uid = caller(request);
+  const accept = request.data?.accept;
+  if (typeof accept !== "boolean") throw new HttpsError("invalid-argument", "Invalid response.");
+  const username = usernameOf(request.data?.username);
+  return db.runTransaction(async tx => {
+    const other = await targetUid(tx, username);
+    if (uid === other) throw new HttpsError("invalid-argument", "Invalid request.");
+    const mine = connection(uid, other), theirs = connection(other, uid);
+    const [edge, peer] = await tx.getAll(mine, theirs);
+    if (edge.get("following") || !edge.get("followsYou") || !peer.get("following")) {
+      return { pending: false };
+    }
+    if (accept) {
+      tx.update(mine, { following: true });
+      tx.update(theirs, { followsYou: true });
+    } else {
+      tx.delete(mine);
+      tx.delete(theirs);
+    }
+    return { pending: false };
+  });
+});
+
 export const inviteFriend = onCall(async request => {
   const uid = caller(request);
   const ref = groupRef(request.data?.groupId);
@@ -85,7 +110,7 @@ export const inviteFriend = onCall(async request => {
     if ((group.pendingCount ?? 0) >= 200) throw new HttpsError("resource-exhausted", "Trop d’invitations en attente.");
     tx.create(doc, { groupId: ref.id, groupName: group.name, senderUid: uid, senderUsername: profile.get("username"),
       recipientUid: to, status: "PENDING", createdAt: FieldValue.serverTimestamp() });
-    tx.update(ref, { pendingCount: FieldValue.increment(1) });
+    updateGroup(tx, ref, { pendingCount: FieldValue.increment(1) });
     return { invitationId: doc.id, status: "PENDING" };
   });
 });
@@ -102,7 +127,12 @@ export const respondToInvitation = onCall(async request => {
       throw new HttpsError("permission-denied", "Cette invitation ne t’appartient pas.");
     const status = accept ? "ACCEPTED" : "DECLINED";
     const groupId = invite.get("groupId");
-    if (invite.get("status") === status) return { groupId, status };
+    if (invite.get("status") === status) {
+      if (accept && !(await tx.get(groupRef(groupId))).exists) {
+        throw new HttpsError("failed-precondition", "Cette soirée a été supprimée.");
+      }
+      return { groupId, status };
+    }
     if (invite.get("status") !== "PENDING") throw new HttpsError("failed-precondition", "Cette invitation est terminée.");
     const ref = groupRef(groupId);
     const group = readGroup(await tx.get(ref));
@@ -112,7 +142,7 @@ export const respondToInvitation = onCall(async request => {
       if (!(edge.get("following") && edge.get("followsYou")))
         throw new HttpsError("failed-precondition", "Vous devez encore être amis.");
     }
-    tx.update(ref, { pendingCount: FieldValue.increment(-1), ...(accept ? { members: FieldValue.arrayUnion(uid) } : {}) });
+    updateGroup(tx, ref, { pendingCount: FieldValue.increment(-1), ...(accept ? { members: FieldValue.arrayUnion(uid) } : {}) });
     tx.update(doc, { status, respondedAt: FieldValue.serverTimestamp() });
     return { groupId, status };
   });

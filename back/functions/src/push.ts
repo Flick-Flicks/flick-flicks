@@ -13,7 +13,8 @@ export const setPushDevice = onCall(async request => {
     throw new HttpsError("invalid-argument", "Jeton de l’appareil ou action invalide.");
   const ref = devices.doc(createHash("sha256").update(token).digest("hex"));
   await db.runTransaction(async tx => {
-    const old = await tx.get(ref);
+    const [old, deleted] = await tx.getAll(ref, db.collection("deletedAccounts").doc(uid));
+    if (deleted.exists) throw new HttpsError("unauthenticated", "Ce compte a été supprimé.");
     if (enabled) tx.set(ref, { uid, token, updatedAt: FieldValue.serverTimestamp() });
     else if (old.get("uid") === uid) tx.delete(ref);
   });
@@ -21,9 +22,9 @@ export const setPushDevice = onCall(async request => {
 });
 
 export function invitationMessage(token: string, invitationId: string, groupId: string): Message {
-  return { token, notification: { title: "Flick-Flicks", body: "Tu as reçu une invitation à une soirée." },
+  return { token, notification: { title: "Flick-Flicks", body: "You received a lobby invitation." },
     data: { type: "groupInvitation", invitationId, groupId },
-    android: { priority: "high", ttl: 3600_000, notification: { tag: invitationId } } };
+    android: { priority: "high", ttl: 3600_000, notification: { tag: invitationId, channelId: "lobby_invitations" } } };
 }
 export function invalidToken(code: unknown) {
   return code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token";
@@ -57,4 +58,31 @@ export const notifyInvitation = onDocumentCreated({ document: "invitations/{id}"
     ? async () => "emulated-delivery"
     : (message: Message) => getMessaging().send(message);
   await deliverInvitation(event.params.id, send);
+});
+
+export const notifyFriendRequest = onDocumentCreated({
+  document: "profiles/{uid}/connections/{sender}", retry: true,
+}, async event => {
+  const edge = event.data;
+  if (!edge || edge.get("following") || !edge.get("followsYou")) return;
+  const { uid, sender } = event.params;
+  const registered = await devices.where("uid", "==", uid).get();
+  for (const device of registered.docs) {
+    const [current, live] = await db.getAll(edge.ref, device.ref);
+    if (!current.createTime?.isEqual(edge.createTime) || current.get("following") ||
+        !current.get("followsYou") || live.get("uid") !== uid) continue;
+    if (process.env.FUNCTIONS_EMULATOR === "true") continue;
+    try {
+      await getMessaging().send({
+        token: live.get("token"), android: { priority: "high", ttl: 3600_000 },
+        data: { type: "friendRequest", recipientUid: uid, senderUid: sender, eventId: event.id },
+      });
+    } catch (error) {
+      if (!invalidToken((error as {code?:string}).code)) throw error;
+      await db.runTransaction(async tx => {
+        const latest = await tx.get(live.ref);
+        if (latest.updateTime?.isEqual(live.updateTime!)) tx.delete(live.ref);
+      });
+    }
+  }
 });
