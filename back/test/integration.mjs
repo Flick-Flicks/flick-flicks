@@ -465,3 +465,38 @@ test("Friend requests can be declined, sent again and accepted without duplicate
   const accepted = await edge();
   assert.ok(accepted.following && accepted.followsYou);
 });
+
+test("Unfollowing a friend clears both connections until someone sends a new request", async () => {
+  const sender = client("sender"), receiver = client("receiver");
+  for (const c of [sender, receiver]) {
+    await createUserWithEmailAndPassword(c.auth, c.email, password);
+    await c.call("createProfile", {username: c.username});
+  }
+  const connection = (owner, peer) => getDocFromServer(
+    doc(owner.db, "profiles", owner.auth.currentUser.uid, "connections", peer.auth.currentUser.uid)
+  );
+  async function assertDisconnected() {
+    assert.equal((await connection(sender, receiver)).exists(), false);
+    assert.equal((await connection(receiver, sender)).exists(), false);
+  }
+
+  await follow(sender, receiver);
+  await receiver.call("respondToFriendRequest", {username: sender.username, accept: true});
+  assert.equal((await connection(sender, receiver)).get("followsYou"), true);
+  assert.deepEqual(await follow(receiver, sender, false), {
+    username: sender.username, following: false, followsYou: false, friends: false
+  });
+  await assertDisconnected();
+  await follow(receiver, sender, false);
+  await assertDisconnected();
+
+  await follow(sender, receiver);
+  assert.deepEqual(await follow(receiver, sender, false), {
+    username: sender.username, following: false, followsYou: true, friends: false
+  });
+  assert.deepEqual((await connection(receiver, sender)).data(), {
+    username: sender.username, following: false, followsYou: true
+  });
+  await follow(sender, receiver, false);
+  await assertDisconnected();
+});

@@ -58,12 +58,14 @@ export const setFollow = onCall(async request => {
     const [profile, edge] = await tx.getAll(profiles.doc(uid), mine);
     if (!profile.exists) throw new HttpsError("failed-precondition", "Crée d’abord ton profil.");
     const followsYou = edge.get("followsYou") === true;
-    if (!following && !followsYou) {
-      tx.delete(mine); tx.delete(theirs);
-    } else {
-      tx.set(mine, { username, following, followsYou });
-      tx.set(theirs, { username: profile.get("username"), following: followsYou, followsYou: following });
+    if (!following) {
+      if (edge.get("following") !== true) return { username, following, followsYou, friends: false };
+      tx.delete(mine);
+      tx.delete(theirs);
+      return { username, following, followsYou: false, friends: false };
     }
+    tx.set(mine, { username, following, followsYou });
+    tx.set(theirs, { username: profile.get("username"), following: followsYou, followsYou: following });
     return { username, following, followsYou, friends: following && followsYou };
   });
 });

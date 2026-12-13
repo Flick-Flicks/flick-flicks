@@ -26,7 +26,7 @@ Les noms et les paramètres sont sensibles à la casse. Les codes d’erreur Fir
 |---|---|---|
 | createProfile | username | Réserve le pseudo et renvoie sa forme canonique. Exemple : « Cine_Sam » devient « cine_sam ». Un deuxième appel identique réussit. |
 | searchUser | username | Recherche exacte, insensible à la casse. Réponse : username, isSelf, following, followsYou. |
-| setFollow | username, following (booléen) | Suivre ou cesser de suivre. Réponse : username, following, followsYou, friends. Deux suivis réciproques forment une amitié. |
+| setFollow | username, following (booléen) | Suivre ou cesser de suivre. Réponse : username, following, followsYou, friends. Deux suivis réciproques forment une amitié. Retirer un ami supprime les deux liens. Annuler une demande envoyée la retire aussi chez son destinataire. |
 | createGroup | name, filters et requestId facultatifs | Enregistre la soirée et ses filtres dans la même transaction. Renvoie groupId. Réutiliser le requestId lors d’une relance réseau. |
 | getLobbyState | groupId et knownRevision facultatif | Lecture réservée aux membres. Si la révision correspond, renvoie uniquement revision. Sinon, renvoie aussi group, les invitations envoyées par l’hôte en attente ou les identifiants des films déjà votés par l’appelant pendant la manche. |
 | renameGroup | groupId, name | Renomme la soirée en attente et actualise le libellé de ses invitations en attente. Renvoie name. |
