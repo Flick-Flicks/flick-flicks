@@ -245,11 +245,13 @@ class FlickRepository private constructor(
 
         @Synchronized
         fun create(context: Context): FlickRepository = instance ?: context.applicationContext.let { appContext ->
-            val app = FirebaseApp.initializeApp(appContext)
-            val client = if (app != null) configuredClient(appContext, app, null)
-            else {
-                check(BuildConfig.DEBUG) { "Missing Firebase configuration for the release build." }
+            val client = if (BuildConfig.DEBUG) {
                 localClient(appContext, FirebaseServices.EMULATOR_APP)
+            } else {
+                val app = checkNotNull(FirebaseApp.initializeApp(appContext)) {
+                    "Missing Firebase configuration for the release build."
+                }
+                configuredClient(appContext, app, null)
             }
             client.also { instance = it }
         }

@@ -13,6 +13,11 @@ android {
         versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".local"
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
