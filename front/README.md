@@ -30,7 +30,7 @@ Si les deux connexions échouent, le dernier état reste affiché et l’applica
 Depuis le dossier Android, avec le wrapper Gradle du projet, lance les commandes suivantes. Sous PowerShell, remplace `./gradlew` par `.\gradlew.bat`.
 
 ```sh
-./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
@@ -42,4 +42,6 @@ Le test `LobbyRecoveryTest` coupe uniquement le flux Firestore du client hôte d
 
 Dans `app/src/main/java/app/flickflicks/`, `MainActivity` gère le cycle de vie Android et les permissions. Le dossier `navigation/` contient les destinations, l’état observable et le ViewModel. Les écrans de `ui/` reçoivent des données et des actions. `model/` définit les données métier, `data/` gère les appels Firebase et les abonnements Firestore, et `notifications/` traite les messages FCM.
 
-Le [guide du backend](../back/README.md) décrit le catalogue TMDB et les autorisations Firestore. La démo simule la livraison FCM. La bannière et la boîte d’invitations fonctionnent via Firestore. Pour tester les notifications système à distance, suis les instructions de configuration Firebase du guide principal et déploie les règles et les fonctions ensemble.
+Pour tester une notification Android en local, active **Push Notifications** sur le compte destinataire et appuie sur **Accueil** pour laisser Flick-Flicks en arrière-plan. Depuis un autre compte, envoie une nouvelle demande d’ami ou une invitation de salon. La version debug utilise les mises à jour de la boîte Firestore tant que son processus reste actif. Touche la notification dans le volet Android pour ouvrir la demande ou l’invitation. Les demandes en attente restent accessibles dans **Friends**.
+
+La version de production reçoit les notifications via FCM. Le [guide du backend](../back/README.md) décrit la configuration Firebase.

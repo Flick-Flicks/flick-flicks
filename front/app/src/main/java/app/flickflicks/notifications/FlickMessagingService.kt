@@ -28,7 +28,8 @@ class FlickMessagingService : FirebaseMessagingService() {
         if (message.data[InvitationNotifications.TYPE] == InvitationNotifications.FRIEND_REQUEST) {
             val recipient = message.data["recipientUid"] ?: return
             val eventId = message.data["eventId"] ?: return
-            InvitationNotifications.enqueueFriend(applicationContext, recipient, eventId)
+            val sender = message.data["senderUid"] ?: return
+            InvitationNotifications.enqueueFriend(applicationContext, recipient, sender, eventId)
             return
         }
         if (message.data[InvitationNotifications.TYPE] != InvitationNotifications.INVITATION) return

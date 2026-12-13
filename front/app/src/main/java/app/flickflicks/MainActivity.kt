@@ -15,7 +15,8 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.core.app.NotificationManagerCompat
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
@@ -28,6 +29,7 @@ import app.flickflicks.model.GroupStatus
 import app.flickflicks.navigation.Destination
 import app.flickflicks.navigation.FlickApp
 import app.flickflicks.navigation.FlickViewModel
+import app.flickflicks.notifications.InboxNotificationObserver
 import app.flickflicks.notifications.InvitationNotifications
 import app.flickflicks.ui.theme.FlickTheme
 import kotlinx.coroutines.CancellationException
@@ -40,8 +42,10 @@ class MainActivity : ComponentActivity() {
             initializer { FlickViewModel(repository) }
         }
     }
+    private var systemNotificationsAllowed by mutableStateOf(false)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) model.setNotificationsEnabled(true)
+        systemNotificationsAllowed = InvitationNotifications.canPost(this)
+        if (granted && systemNotificationsAllowed) model.setNotificationsEnabled(true)
         else model.notificationPermissionDenied(getString(R.string.notification_permission_needed))
     }
 
@@ -50,6 +54,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         InvitationNotifications.createChannel(this)
         openNotification(intent)
+        lifecycleScope.launch {
+            val observer = InboxNotificationObserver(
+                isLocal = repository.isLocal,
+                enqueue = { uid, id, friend -> InvitationNotifications.enqueue(applicationContext, uid, id, friend) },
+                cancel = { id -> InvitationNotifications.cancel(applicationContext, id) },
+            )
+            model.state.collect { observer.update(it, InvitationNotifications.appVisible) }
+        }
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             LaunchedEffect(state.session?.uid) {
@@ -65,7 +77,8 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !darkNavigation
                 }
             }
-            FlickTheme { FlickApp(state, model, ::openContact, ::setNotifications) }
+            val visibleState = if (systemNotificationsAllowed) state else state.copy(notificationsEnabled = false)
+            FlickTheme { FlickApp(visibleState, model, ::openContact, ::setNotifications) }
         }
     }
 
@@ -81,6 +94,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        systemNotificationsAllowed = InvitationNotifications.canPost(this)
         lifecycleScope.launch { syncNotificationRegistration() }
     }
 
@@ -106,7 +120,7 @@ class MainActivity : ComponentActivity() {
             model.setNotificationsEnabled(false)
         } else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else if (NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+        } else if (InvitationNotifications.canPost(this)) {
             model.setNotificationsEnabled(true)
         } else {
             model.notificationPermissionDenied(getString(R.string.notification_permission_needed))

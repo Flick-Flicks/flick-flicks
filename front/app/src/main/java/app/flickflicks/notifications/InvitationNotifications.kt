@@ -14,6 +14,8 @@ import androidx.core.content.ContextCompat
 import app.flickflicks.MainActivity
 import app.flickflicks.R
 
+internal fun friendNotificationTag(uid: String, sender: String) = "friend:$uid:$sender"
+
 internal object InvitationNotifications {
     const val CHANNEL = "lobby_invitations"
     const val TYPE = "type"
@@ -21,28 +23,42 @@ internal object InvitationNotifications {
     const val FRIEND_REQUEST = "friendRequest"
     @Volatile var appVisible = false
     private val queueHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val pending = ArrayDeque<Pair<String, String>>()
-    private var showingFriend = false
+    private data class Notice(val uid: String, val id: String, val friend: Boolean)
+    private val pending = ArrayDeque<Notice>()
+    private var waitingForNext = false
 
-    fun enqueueFriend(context: Context, uid: String, eventId: String) {
+    fun enqueueFriend(context: Context, uid: String, sender: String, eventId: String) {
         queueHandler.post {
             val prefs = context.getSharedPreferences("friend_notifications", Context.MODE_PRIVATE)
             val seen = prefs.getString("events", "").orEmpty().split('|').filter(String::isNotEmpty)
             if (eventId in seen) return@post
             prefs.edit().putString("events", (seen.takeLast(63) + eventId).joinToString("|")).apply()
-            pending.addLast(uid to eventId)
-            if (!showingFriend) showNext(context.applicationContext)
+            enqueue(context, uid, friendNotificationTag(uid, sender), friend = true)
         }
     }
 
+    // Called on the main thread by the inbox observer or the messaging handler.
+    fun enqueue(context: Context, uid: String, id: String, friend: Boolean) {
+        if (appVisible) return
+        val next = Notice(uid, id, friend)
+        if (next in pending) return
+        pending.addLast(next)
+        if (!waitingForNext) showNext(context.applicationContext)
+    }
+
+    fun cancel(context: Context, id: String) {
+        pending.removeAll { it.id == id }
+        context.getSystemService(NotificationManager::class.java).cancel(id, 0)
+    }
+
     private fun showNext(context: Context) {
-        showingFriend = false
+        waitingForNext = false
         while (pending.isNotEmpty()) {
-            val (uid, id) = pending.removeFirst()
+            val (uid, id, friend) = pending.removeFirst()
             val repo = app.flickflicks.data.FlickRepository.create(context)
             if (appVisible || !repo.pushEnabled.value || repo.session.value?.uid != uid) continue
-            show(context, id, friend = true)
-            showingFriend = true
+            show(context, id, friend)
+            waitingForNext = true
             queueHandler.postDelayed({ showNext(context) }, 5000)
             return
         }
@@ -56,10 +72,16 @@ internal object InvitationNotifications {
         )
     }
 
+    fun canPost(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        val manager = context.getSystemService(NotificationManager::class.java)
+        return NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     fun show(context: Context, invitationId: String, friend: Boolean = false) {
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         createChannel(context)
+        if (!canPost(context)) return
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(TYPE, if (friend) FRIEND_REQUEST else INVITATION)
@@ -70,7 +92,6 @@ internal object InvitationNotifications {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notification_title))
             .setContentText(context.getString(if (friend) R.string.friends_notification else R.string.notification_body))
-            .setTimeoutAfter(if (friend) 5000L else 0L)
             .setContentIntent(launch)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

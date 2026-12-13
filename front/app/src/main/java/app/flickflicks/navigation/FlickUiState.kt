@@ -55,6 +55,7 @@ internal data class FlickUiState(
     val connections: List<Connection> = emptyList(),
     val sentInvitations: Map<String, InvitationStatus> = emptyMap(),
     val sentError: String? = null,
+    val connectionsLoaded: Boolean = false,
     val connectionsError: String? = null,
     val friendDialog: Boolean = false,
     val searchResult: Connection? = null,
@@ -81,7 +82,7 @@ internal data class FlickUiState(
         val pending = updated.filter { it.followsYou && !it.following }.map { "friend:" + it.username }
         val previous = followRequests.map { "friend:" + it.username }.toSet()
         val queue = invitationBannerIds.filter { !it.startsWith("friend:") || it in pending }
-        return copy(connections = updated, connectionsError = null,
+        return copy(connections = updated, connectionsLoaded = true, connectionsError = null,
             invitationBannerIds = queue + pending.filter { !friendDialog && it !in previous })
     }
 

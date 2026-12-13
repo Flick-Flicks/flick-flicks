@@ -10,7 +10,7 @@
     <string name="notification_channel">Lobby invitations</string>
     <string name="notification_title">Movie night invitation</string>
     <string name="notification_body">Open Flick-Flicks to view your invitation.</string>
-    <string name="notification_permission_needed">Allow notifications in Android settings to receive invitations.</string>
+    <string name="notification_permission_needed">Allow Flick-Flicks notifications in Android settings to receive friend requests and lobby invitations.</string>
     <string name="invitation_unavailable">This invitation is no longer available.</string>
     <string name="lobby_unavailable">This lobby is no longer available.</string>
     <string name="no_browser">No browser is available to open the contact page.</string>
