@@ -1,0 +1,10 @@
+<resources>
+    <string name="lobby_edit_list">Edit</string>
+    <string name="lobby_finish_editing">Finish editing</string>
+    <string name="lobby_list_empty">You have no lobbies.</string>
+    <string name="lobby_remove_title">Delete “%1$s”?</string>
+    <string name="lobby_remove_explanation">This permanently removes the lobby and its votes for everyone.</string>
+    <string name="lobby_remove_named">Delete %1$s</string>
+    <string name="lobby_remove">Delete lobby</string>
+    <string name="lobby_removing">Deleting…</string>
+</resources>

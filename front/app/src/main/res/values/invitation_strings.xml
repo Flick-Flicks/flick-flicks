@@ -1,0 +1,5 @@
+<resources>
+    <string name="invitation_banner_accept">Accept</string>
+    <string name="invitation_banner_later">Dismiss this banner and keep the invitation in your inbox</string>
+    <string name="invitation_decline_named">Decline invitation to %1$s</string>
+</resources>

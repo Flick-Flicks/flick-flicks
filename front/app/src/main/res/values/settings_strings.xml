@@ -1,0 +1,20 @@
+<resources>
+    <string name="settings_credits">Film credits</string>
+    <string name="settings_tmdb_notice">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
+    <string name="settings_watch_credits">Streaming availability is provided by JustWatch via TMDB.</string>
+    <string name="settings_title">SETTINGS</string>
+    <string name="settings_profile">Profile Settings</string>
+    <string name="settings_edit_profile">Edit your profile</string>
+    <string name="settings_push">Push Notifications</string>
+    <string name="settings_contact">Contact us</string>
+    <string name="settings_logout">Logout</string>
+    <string name="settings_delete">Delete account</string>
+    <string name="settings_delete_title">Delete your account?</string>
+    <string name="settings_delete_hint">This permanently deletes your account. Enter your password to confirm.</string>
+    <string name="settings_display_name">Display name</string>
+    <string name="settings_username">Username @%1$s</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_long_display_name">Use 40 characters or fewer.</string>
+    <string name="settings_expanded">Expanded</string>
+    <string name="settings_collapsed">Collapsed</string>
+</resources>

@@ -1,0 +1,30 @@
+<resources>
+    <string name="friends_title">Friends</string>
+    <string name="friends_shortcut">Friends (%1$d)</string>
+    <string name="friends_settings">Account settings · Friends</string>
+    <string name="friends_requests">Friend requests</string>
+    <string name="friends_mutual">Your friends</string>
+    <string name="friends_following">Request sent</string>
+    <string name="friends_follow_back">Accept request</string>
+    <string name="friends_guest">Guest %1$d</string>
+    <string name="friends_you">%1$s (you)</string>
+    <string name="friends_host">Host</string>
+    <string name="friends_all_joined">All your friends are here.</string>
+    <string name="invite_pending">Invited</string>
+    <string name="invite_declined">Declined</string>
+    <string name="invite_expired">Expired</string>
+    <string name="invite_accepted">Joined</string>
+    <string name="night_waiting">Waiting room · %1$d</string>
+    <string name="night_voting">Voting · Round %1$d</string>
+    <string name="night_host">%1$s · Host</string>
+    <string name="night_back">Back to lobby</string>
+    <string name="night_round_two">Round 2 · %1$s</string>
+    <string name="night_progress">Votes · %1$d / %2$d</string>
+    <string name="night_synopsis">Show synopsis</string>
+    <string name="night_no_synopsis">No synopsis available.</string>
+    <string name="night_hide_synopsis">Hide synopsis</string>
+    <string name="friends_request_from">%1$s sent you a friend request.</string>
+    <string name="friends_notification">You have a new friend request.</string>
+    <string name="friends_invite_lobby">Invite to lobby</string>
+    <string name="friends_pending_help">Once your friend accepts, you can select them for this lobby.</string>
+</resources>

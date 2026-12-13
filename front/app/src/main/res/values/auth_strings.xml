@@ -1,0 +1,25 @@
+<resources>
+    <string name="auth_wordmark">FLICK-FLICKS</string>
+    <string name="auth_sign_in">SIGN IN</string>
+    <string name="auth_sign_up">SIGN UP</string>
+    <string name="auth_welcome_back">WELCOME BACK!</string>
+    <string name="auth_create_account">CREATE YOUR ACCOUNT</string>
+    <string name="auth_choose_username">CHOOSE A USERNAME</string>
+    <string name="auth_continue">CONTINUE</string>
+    <string name="auth_please_wait">Please wait…</string>
+    <string name="auth_username">Username</string>
+    <string name="auth_login">Username or email</string>
+    <string name="auth_email">Email</string>
+    <string name="auth_password">Password</string>
+    <string name="auth_confirm_password">Confirm Password</string>
+    <string name="auth_forgot_password">Forgot password?</string>
+    <string name="auth_reset_title">Reset your password</string>
+    <string name="auth_reset_hint">Enter the email address connected to your account.</string>
+    <string name="auth_reset_send">Send reset link</string>
+    <string name="auth_missing_credentials">Enter your username or email and password.</string>
+    <string name="auth_invalid_email">Enter a valid email address.</string>
+    <string name="auth_invalid_username">Use 3–24 letters, numbers or underscores, including at least one letter.</string>
+    <string name="auth_short_password">Use at least 6 characters for your password.</string>
+    <string name="auth_password_mismatch">The passwords must match.</string>
+    <string name="account_dialog_cancel">Cancel</string>
+</resources>

@@ -1,220 +1,269 @@
 package app.flickflicks.data
 
 import android.content.Context
+import app.flickflicks.BuildConfig
+import app.flickflicks.model.CatalogOption
+import app.flickflicks.model.CatalogOptions
+import app.flickflicks.model.Connection
+import app.flickflicks.model.Group
+import app.flickflicks.model.Invitation
+import app.flickflicks.model.InvitationStatus
+import app.flickflicks.model.MatchAvailability
+import app.flickflicks.model.MovieFilters
+import app.flickflicks.model.Profile
+import app.flickflicks.model.Session
+import app.flickflicks.model.SwipeChoice
 import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreSettings
-import com.google.firebase.firestore.MemoryCacheSettings
-import com.google.firebase.firestore.Query
-import com.google.firebase.functions.FirebaseFunctions
-import kotlinx.coroutines.channels.awaitClose
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
-import java.util.UUID
 
-/**
- * Every read and write the app makes. Writes go through the callable Cloud Functions documented in
- * back/README.md; reads are real-time Firestore listeners allowed by back/firestore.rules.
- */
-class FlickRepository(
-    val auth: FirebaseAuth,
-    private val db: FirebaseFirestore,
-    private val functions: FirebaseFunctions,
-    /** True when the app talks to the production project, which is the only one that can deliver push notifications. */
-    val isProduction: Boolean,
+class FlickRepository private constructor(
+    private val services: FirebaseServices,
+    private val push: PushRegistration,
 ) {
-    val currentUid get() = auth.currentUser?.uid
-    val currentEmail get() = auth.currentUser?.email
+    private val auth = services.auth
+    private val profiles = services.firestore.collection("profiles")
+    private val groups = services.firestore.collection("groups")
+    private val invitations = services.firestore.collection("invitations")
+    private val activeSession = MutableStateFlow(auth.currentUser.toSession())
 
-    // ---------- Account ----------
-    suspend fun register(email: String, password: String) { auth.createUserWithEmailAndPassword(email.trim(), password).await() }
-    suspend fun signIn(email: String, password: String) { auth.signInWithEmailAndPassword(email.trim(), password).await() }
-    suspend fun sendPasswordReset(email: String) { auth.sendPasswordResetEmail(email.trim()).await() }
-    fun signOut() = auth.signOut()
-    suspend fun deleteAccount() { auth.currentUser?.delete()?.await() }
+    val pushEnabled = push.enabled
+    val session = activeSession.asStateFlow()
 
-    /** Reserves the username and returns its canonical (lower-case) form. */
-    suspend fun createProfile(username: String): String =
-        call("createProfile", mapOf("username" to username.trim()))["username"] as? String ?: username.trim().lowercase()
-
-    fun profile(uid: String): Flow<ProfileState> = observe(db.collection("profiles").document(uid)) { snap ->
-        snap.getString("username")?.let { ProfileState.Ready(it) } ?: ProfileState.Missing
+    init {
+        auth.addAuthStateListener { client ->
+            activeSession.value = client.currentUser.toSession()
+            push.onSessionChanged(client.currentUser?.uid)
+        }
     }
 
-    // ---------- Friends ----------
-    suspend fun searchUser(username: String): SearchResult {
-        val r = call("searchUser", mapOf("username" to username.trim()))
-        return SearchResult(r["username"] as? String ?: username, r["isSelf"] == true, r["following"] == true, r["followsYou"] == true)
+    suspend fun signUp(username: String, email: String, password: String) {
+        require(username.trim().matches(usernamePattern)) {
+            "Use 3–24 letters, numbers or underscores, including at least one letter."
+        }
+        auth.createUserWithEmailAndPassword(email.trim(), password).await()
+        createProfile(username)
     }
 
-    suspend fun setFollow(username: String, following: Boolean) {
-        call("setFollow", mapOf("username" to username, "following" to following))
+    suspend fun signIn(usernameOrEmail: String, password: String) {
+        val identifier = usernameOrEmail.trim()
+        if ('@' in identifier) {
+            auth.signInWithEmailAndPassword(identifier, password).await()
+        } else {
+            val result = services.call("signInWithUsername", mapOf("username" to identifier, "password" to password))
+            auth.signInWithCustomToken(result.getValue("token") as String).await()
+        }
+    }
+
+    suspend fun resetPassword(email: String) {
+        try {
+            auth.sendPasswordResetEmail(email.trim()).await()
+        } catch (_: FirebaseAuthInvalidUserException) {
+            // Give the same recovery response for an address with no account.
+        }
+    }
+
+    suspend fun createProfile(username: String) {
+        services.call("createProfile", mapOf("username" to username.trim()))
+    }
+
+    suspend fun updateDisplayName(name: String) {
+        val displayName = name.trim()
+        require(displayName.length <= 40) { "Enter a display name with up to 40 characters." }
+        val user = checkNotNull(auth.currentUser)
+        val profile = UserProfileChangeRequest.Builder()
+            .setDisplayName(displayName.takeIf(String::isNotEmpty))
+            .build()
+        user.updateProfile(profile).await()
+        activeSession.value = auth.currentUser.toSession()
+    }
+
+    suspend fun signOut() = push.beforeSignOut()
+
+    suspend fun deleteAccount(password: String) {
+        val user = checkNotNull(auth.currentUser)
+        val email = checkNotNull(user.email)
+        user.reauthenticate(EmailAuthProvider.getCredential(email, password)).await()
+        user.delete().await()
+        push.forget(user.uid)
+    }
+
+    suspend fun setPushEnabled(enabled: Boolean) = push.setEnabled(enabled)
+    suspend fun syncPushToken(token: String? = null) = push.sync(token)
+
+    fun profile(uid: String): Flow<Profile?> = profiles.document(uid).observe { snapshot ->
+        snapshot.getString("username")?.let(::Profile)
     }
 
     fun connections(uid: String): Flow<List<Connection>> =
-        observeQuery(db.collection("profiles").document(uid).collection("connections")) { docs ->
-            docs.map {
-                Connection(it.id, it.getString("username").orEmpty(), it.getBoolean("following") == true, it.getBoolean("followsYou") == true)
-            }.sortedBy { it.username }
+        profiles.document(uid).collection("connections").observe { snapshot ->
+            snapshot.documents.mapNotNull { it.data?.toConnection(it.id) }.sortedBy { it.username }
         }
 
-    // ---------- Movie nights ----------
-    suspend fun createNight(name: String, requestId: String = UUID.randomUUID().toString()): String =
-        call("createGroup", mapOf("name" to name.trim(), "requestId" to requestId))["groupId"] as String
+    fun invitations(uid: String): Flow<List<Invitation>> =
+        invitations.whereEqualTo("recipientUid", uid).whereEqualTo("status", "PENDING").observe { snapshot ->
+            snapshot.documents.sortedByDescending { it.getTimestamp("createdAt") }
+                .mapNotNull { it.toInvitation() }
+        }
 
-    suspend fun renameNight(groupId: String, name: String) { call("renameGroup", mapOf("groupId" to groupId, "name" to name.trim())) }
-    suspend fun deleteNight(groupId: String) { call("deleteGroup", mapOf("groupId" to groupId)) }
-    suspend fun updateFilters(groupId: String, filters: Filters) {
-        call("updateGroupFilters", mapOf("groupId" to groupId, "filters" to filters.toPayload()))
-    }
-    suspend fun startVoting(groupId: String) { call("startSession", mapOf("groupId" to groupId)) }
-    suspend fun startNextRound(groupId: String, filters: Filters?) {
-        call("startNextRound", buildMap {
+    fun sentInvitations(uid: String, groupId: String): Flow<Map<String, InvitationStatus>> =
+        invitations.whereEqualTo("senderUid", uid).whereEqualTo("groupId", groupId).observe { snapshot ->
+            buildMap {
+                for (doc in snapshot.documents) {
+                    val recipient = doc.getString("recipientUid") ?: continue
+                    val status = InvitationStatus.entries.firstOrNull { it.name == doc.getString("status") } ?: continue
+                    put(recipient, status)
+                }
+            }
+        }
+
+    fun groups(uid: String): Flow<List<Group>> =
+        groups.whereArrayContains("members", uid).observe { snapshot ->
+            snapshot.documents.sortedByDescending { it.getTimestamp("createdAt") }
+                .mapNotNull { it.toGroup() }
+        }
+
+    fun group(groupId: String): Flow<Group?> = groups.document(groupId).observe { it.toGroup() }
+
+    internal val isLocal get() = services.isLocal
+
+    internal fun liveGroup(groupId: String): Flow<LiveGroup> =
+        groups.document(groupId).observe(MetadataChanges.INCLUDE) {
+            LiveGroup(it.toGroup(), it.metadata.isFromCache)
+        }
+
+    internal suspend fun lobbyState(groupId: String, knownRevision: Long?): LobbySnapshot {
+        val payload = buildMap<String, Any> {
             put("groupId", groupId)
-            filters?.let { put("filters", it.toPayload()) }
-        })
-    }
-    suspend fun vote(groupId: String, movieId: Long, like: Boolean) {
-        call("submitSwipe", mapOf("groupId" to groupId, "movieId" to movieId, "choice" to if (like) "like" else "pass"))
-    }
-
-    suspend fun catalogOptions(region: String = "FR"): CatalogOptions {
-        val r = call("getCatalogOptions", mapOf("region" to region))
-        fun options(key: String) = (r[key] as? List<*>).orEmpty().mapNotNull { item ->
-            val m = item as? Map<*, *> ?: return@mapNotNull null
-            CatalogOption((m["id"] as? Number)?.toLong() ?: return@mapNotNull null, m["name"] as? String ?: "")
+            if (knownRevision != null) put("knownRevision", knownRevision)
         }
-        return CatalogOptions(r["region"] as? String ?: region, options("genres"), options("providers"))
+        val result = services.call("getLobbyState", payload, timeoutSeconds = 6)
+        return result.toLobbySnapshot(groupId, knownRevision)
     }
 
-    suspend fun availability(groupId: String): Availability {
-        val r = call("getMatchAvailability", mapOf("groupId" to groupId))
-        val providers = (r["providers"] as? List<*>).orEmpty().mapNotNull { item ->
-            val m = item as? Map<*, *> ?: return@mapNotNull null
-            Provider((m["id"] as? Number)?.toLong() ?: 0, m["name"] as? String ?: return@mapNotNull null, m["type"] as? String ?: "")
-        }
-        return Availability(r["region"] as? String ?: "", providers, r["link"] as? String, r["attribution"] as? String)
-    }
-
-    fun myNights(uid: String): Flow<List<Night>> =
-        observeQuery(db.collection("groups").whereArrayContains("members", uid)) { docs ->
-            docs.mapNotNull { it.toNight() }.sortedByDescending { it.createdAtMillis }
-        }
-
-    fun night(groupId: String): Flow<Night?> = observe(db.collection("groups").document(groupId)) { it.toNight() }
-
-    /** Ids of the movies this user already voted on in the current round. */
-    fun myVotes(groupId: String, uid: String, round: Int): Flow<Set<Long>> {
-        val group = db.collection("groups").document(groupId)
-        val ref = if (round >= 2) group.collection("rounds").document("2").collection("votes").document(uid)
-        else group.collection("votes").document(uid)
-        return observe(ref) { snap ->
-            (snap.get("choices") as? Map<*, *>)?.keys?.mapNotNull { it.toString().toLongOrNull() }?.toSet().orEmpty()
+    fun votes(groupId: String, uid: String, round: Int): Flow<Set<Long>> {
+        val group = groups.document(groupId)
+        val bucket = if (round == 2) group.collection("rounds").document("2") else group
+        return bucket.collection("votes").document(uid).observe { snapshot ->
+            val choices = snapshot.get("choices") as? Map<*, *>
+            choices?.keys?.mapNotNull { it.toString().toLongOrNull() }?.toSet().orEmpty()
         }
     }
 
-    // ---------- Invitations ----------
-    suspend fun invite(groupId: String, username: String): String =
-        call("inviteFriend", mapOf("groupId" to groupId, "username" to username))["status"] as? String ?: "PENDING"
-
-    suspend fun respond(invitationId: String, accept: Boolean): String =
-        call("respondToInvitation", mapOf("invitationId" to invitationId, "accept" to accept))["groupId"] as String
-
-    fun pendingInvitations(uid: String): Flow<List<Invitation>> =
-        observeQuery(db.collection("invitations").whereEqualTo("recipientUid", uid)) { docs ->
-            docs.map {
-                Invitation(it.id, it.getString("groupId").orEmpty(), it.getString("groupName").orEmpty(),
-                    it.getString("senderUsername").orEmpty(), it.getString("status").orEmpty(),
-                    it.getTimestamp("createdAt")?.toDate()?.time ?: 0L)
-            }.filter { it.status == "PENDING" }.sortedByDescending { it.createdAtMillis }
-        }
-
-    // ---------- Push ----------
-    suspend fun setPushDevice(token: String, enabled: Boolean) {
-        call("setPushDevice", mapOf("token" to token, "enabled" to enabled))
+    suspend fun respondToFriend(username: String, accept: Boolean) {
+        services.call("respondToFriendRequest", mapOf("username" to username, "accept" to accept))
     }
 
-    // ---------- Plumbing ----------
-    private suspend fun call(name: String, data: Map<String, Any>): Map<*, *> =
-        functions.getHttpsCallable(name).call(data).await().data as? Map<*, *> ?: emptyMap<String, Any>()
+    suspend fun searchUser(username: String): Connection =
+        services.call("searchUser", mapOf("username" to username.trim())).toConnection()
 
-    private fun <T> observe(ref: DocumentReference, decode: (DocumentSnapshot) -> T): Flow<T> = callbackFlow {
-        val sub = ref.addSnapshotListener { snap, error ->
-            if (error != null) close(error) else if (snap != null) trySend(decode(snap))
-        }
-        awaitClose { sub.remove() }
-    }
+    suspend fun setFollow(username: String, following: Boolean): Connection =
+        services.call("setFollow", mapOf("username" to username, "following" to following)).toConnection()
 
-    private fun <T> observeQuery(query: Query, decode: (List<DocumentSnapshot>) -> T): Flow<T> = callbackFlow {
-        val sub = query.addSnapshotListener { snap, error ->
-            if (error != null) close(error) else if (snap != null) trySend(decode(snap.documents))
-        }
-        awaitClose { sub.remove() }
-    }
-
-    private fun DocumentSnapshot.toNight(): Night? {
-        if (!exists()) return null
-        val movies = (get("movies") as? List<*>).orEmpty().mapNotNull { item ->
-            val m = item as? Map<*, *> ?: return@mapNotNull null
-            Movie((m["movieId"] as? Number)?.toLong() ?: return@mapNotNull null, m["title"] as? String ?: "",
-                m["overview"] as? String ?: "", m["posterPath"] as? String)
-        }
-        val f = get("filters") as? Map<*, *>
-        fun ids(key: String) = (f?.get(key) as? List<*>).orEmpty().mapNotNull { (it as? Number)?.toLong() }
-        val filters = Filters(
-            genres = ids("genres"), maxMinutes = (f?.get("maxMinutes") as? Number)?.toLong(),
-            yearFrom = (f?.get("yearFrom") as? Number)?.toLong(), originalLanguage = f?.get("originalLanguage") as? String,
-            minRating = (f?.get("minRating") as? Number)?.toDouble(), region = f?.get("region") as? String ?: "FR",
-            providers = ids("providers"),
-        )
-        return Night(
-            id = id, name = getString("name").orEmpty(), ownerUid = getString("ownerUid").orEmpty(),
-            members = (get("members") as? List<*>).orEmpty().filterIsInstance<String>(),
-            status = NightStatus.of(getString("status")), movies = movies,
-            matchedMovieId = getLong("matchedMovieId"), totalVotes = getLong("totalVotes") ?: 0,
-            round = getLong("round")?.toInt() ?: 1, filters = filters,
-            createdAtMillis = getTimestamp("createdAt")?.toDate()?.time ?: 0L,
+    suspend fun getCatalogOptions(region: String): CatalogOptions {
+        val response = services.call("getCatalogOptions", mapOf("region" to region, "language" to "en-US"))
+        return CatalogOptions(
+            region = response.getValue("region") as String,
+            genres = response.catalogOptions("genres"),
+            providers = response.catalogOptions("providers"),
         )
     }
+
+    private fun Map<*, *>.catalogOptions(key: String): List<CatalogOption> =
+        (getValue(key) as List<*>).map { value ->
+            val option = value as Map<*, *>
+            CatalogOption((option.getValue("id") as Number).toInt(), option.getValue("name") as String)
+        }
+
+    suspend fun createGroup(name: String, requestId: String, filters: MovieFilters = MovieFilters()): String =
+        services.call("createGroup", mapOf("name" to name, "requestId" to requestId, "filters" to filters.toPayload()))
+            .getValue("groupId") as String
+
+    suspend fun renameGroup(groupId: String, name: String) {
+        groupAction("renameGroup", groupId, mapOf("name" to name))
+    }
+
+    suspend fun deleteGroup(groupId: String) {
+        groupAction("deleteGroup", groupId)
+    }
+
+    suspend fun inviteFriend(groupId: String, username: String): InvitationStatus =
+        InvitationStatus.valueOf(groupAction("inviteFriend", groupId, mapOf("username" to username)).string("status"))
+
+    suspend fun respondToInvitation(invitationId: String, accept: Boolean): String =
+        services.call("respondToInvitation", mapOf("invitationId" to invitationId, "accept" to accept))
+            .getValue("groupId") as String
+
+    suspend fun updateFilters(groupId: String, filters: MovieFilters) {
+        groupAction("updateGroupFilters", groupId, mapOf("filters" to filters.toPayload()))
+    }
+
+    suspend fun startSession(groupId: String) {
+        groupAction("startSession", groupId)
+    }
+
+    suspend fun startNextRound(groupId: String, filters: MovieFilters? = null) {
+        val fields = filters?.let { mapOf("filters" to it.toPayload()) }.orEmpty()
+        groupAction("startNextRound", groupId, fields)
+    }
+
+    suspend fun submitSwipe(groupId: String, movieId: Long, choice: SwipeChoice) {
+        groupAction("submitSwipe", groupId, mapOf("movieId" to movieId, "choice" to choice.wireValue))
+    }
+
+    suspend fun matchAvailability(groupId: String): MatchAvailability {
+        val response = groupAction("getMatchAvailability", groupId)
+        return MatchAvailability(
+            movieId = (response.getValue("movieId") as Number).toLong(),
+            region = response.string("region"),
+            providers = response.toWatchProviders(),
+            link = response["link"] as? String,
+            attribution = response["attribution"] as? String,
+        )
+    }
+
+    private suspend fun groupAction(
+        name: String,
+        groupId: String,
+        fields: Map<String, Any> = emptyMap(),
+    ): Map<*, *> = services.call(name, fields + ("groupId" to groupId))
+
+    private fun Map<*, *>.getValue(key: String): Any = checkNotNull(this[key])
+
+    private fun FirebaseUser?.toSession(): Session? = this?.let { Session(it.uid, it.email, it.displayName) }
 
     companion object {
-        /** Address of the development machine as seen from the Android emulator. */
-        const val EMULATOR_HOST = "10.0.2.2"
+        private val usernamePattern = Regex("(?=.*[a-zA-Z])[a-zA-Z0-9_]{3,24}")
+        private var instance: FlickRepository? = null
 
-        @Volatile private var instance: FlickRepository? = null
-
-        /**
-         * Uses the production Firebase project when the build ships a google-services configuration
-         * (Firebase then creates the default app at start-up). Otherwise it talks to the local emulators.
-         */
-        fun get(context: Context): FlickRepository = instance ?: synchronized(this) {
-            instance ?: run {
-                val default = FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
-                if (default != null) FlickRepository(FirebaseAuth.getInstance(default), FirebaseFirestore.getInstance(default),
-                    FirebaseFunctions.getInstance(default, "us-central1"), isProduction = true)
-                else localClient(context, "flick-local")
-            }.also { instance = it }
+        @Synchronized
+        fun create(context: Context): FlickRepository = instance ?: context.applicationContext.let { appContext ->
+            val app = FirebaseApp.initializeApp(appContext)
+            val client = if (app != null) configuredClient(appContext, app, null)
+            else {
+                check(BuildConfig.DEBUG) { "Missing Firebase configuration for the release build." }
+                localClient(appContext, FirebaseServices.EMULATOR_APP)
+            }
+            client.also { instance = it }
         }
 
-        /** A client of the Firebase Emulator Suite started with `npm start` in back/. */
-        fun localClient(context: Context, clientName: String): FlickRepository {
-            val options = FirebaseOptions.Builder().setProjectId("demo-flick-flicks")
-                .setApplicationId("1:1234567890:android:aaaaaaaaaaaaaaaa")
-                .setApiKey("A" + "a".repeat(38)).build()
-            val app = FirebaseApp.initializeApp(context.applicationContext, options, clientName)
-            val auth = FirebaseAuth.getInstance(app).apply { useEmulator(EMULATOR_HOST, 9099) }
-            val db = FirebaseFirestore.getInstance(app).apply {
-                firestoreSettings = FirebaseFirestoreSettings.Builder()
-                    .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build()).build()
-                useEmulator(EMULATOR_HOST, 8181)
-            }
-            val fn = FirebaseFunctions.getInstance(app, "us-central1").apply { useEmulator(EMULATOR_HOST, 5001) }
-            return FlickRepository(auth, db, fn, isProduction = false)
+        internal fun localClient(context: Context, clientName: String, host: String = FirebaseServices.EMULATOR_HOST): FlickRepository =
+            configuredClient(context, FirebaseServices.localApp(context, clientName), host)
+
+        private fun configuredClient(context: Context, app: FirebaseApp, emulatorHost: String?): FlickRepository {
+            val services = FirebaseServices(app, emulatorHost)
+            services.auth.setLanguageCode("en")
+            val preferences = context.getSharedPreferences("push-${app.name}", Context.MODE_PRIVATE)
+            val push = PushRegistration(services, preferences, emulatorHost != null)
+            push.onSessionChanged(services.auth.currentUser?.uid)
+            return FlickRepository(services, push)
         }
     }
 }

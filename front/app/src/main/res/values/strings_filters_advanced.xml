@@ -1,0 +1,23 @@
+<resources>
+    <string name="filter_title">Movie filters</string>
+    <string name="filter_genres">Genres</string>
+    <string name="filter_country">Where are you watching?</string>
+    <string name="filter_services">Streaming services</string>
+    <string name="filter_any_service">Any service</string>
+    <string name="filter_no_providers">No streaming services are listed for this country.</string>
+    <plurals name="filter_services_selected">
+        <item quantity="one">%1$d service selected</item>
+        <item quantity="other">%1$d services selected</item>
+    </plurals>
+    <string name="filter_language">Original language</string>
+    <string name="filter_any_language">Any language</string>
+    <string name="filter_minutes">Maximum runtime (minutes)</string>
+    <string name="filter_from_year">Released in or after</string>
+    <string name="filter_minimum_rating">Minimum rating (out of 10)</string>
+    <string name="filter_minutes_error">Enter a runtime from 1 to 600 minutes.</string>
+    <string name="filter_year_error">Enter a year from 1880 to %1$d.</string>
+    <string name="filter_rating_error">Enter a rating from 0 to 10.</string>
+    <string name="filter_search">Search</string>
+    <string name="filter_no_results">No matches.</string>
+    <string name="filter_apply">Apply filters</string>
+</resources>

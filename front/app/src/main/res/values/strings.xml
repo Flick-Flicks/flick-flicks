@@ -1,5 +1,17 @@
 <resources>
     <string name="app_name">Flick-Flicks</string>
-    <string name="invitation_channel_id">invitations</string>
-    <string name="invitation_channel_name">Movie night invitations</string>
+    <string name="back">Back</string>
+    <string name="retry">Retry</string>
+    <string name="loading">Loading</string>
+    <string name="swipe_pass">Pass</string>
+    <string name="swipe_like">Like</string>
+    <string name="swipe_waiting_title">Votes submitted</string>
+    <string name="swipe_waiting_message">Waiting for the rest of the lobby to finish voting.</string>
+    <string name="notification_channel">Lobby invitations</string>
+    <string name="notification_title">Movie night invitation</string>
+    <string name="notification_body">Open Flick-Flicks to view your invitation.</string>
+    <string name="notification_permission_needed">Allow notifications in Android settings to receive invitations.</string>
+    <string name="invitation_unavailable">This invitation is no longer available.</string>
+    <string name="lobby_unavailable">This lobby is no longer available.</string>
+    <string name="no_browser">No browser is available to open the contact page.</string>
 </resources>
