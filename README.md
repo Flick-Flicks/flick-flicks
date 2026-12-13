@@ -8,7 +8,7 @@ You can test the whole backend on one computer with the Firebase Emulator Suite.
 
 ### 1. Install the prerequisites
 
-Install **Node.js 24** with npm (the project pins **24.22.3** in `back/.nvmrc`) and **JDK 21**. Open a terminal in the project folder that contains `back/` and `front/`. If you received the ZIP, extract it first. On Windows, Ubuntu in WSL is the tested environment.
+Install **Node.js 24.12 or later in the 24.x series** with npm (the project pins **24.22.3** in `back/.nvmrc`) and **JDK 21**. Open a terminal in the project folder that contains `back/` and `front/`. If you received the ZIP, extract it first. On Windows, Ubuntu in WSL is the tested environment.
 
 ```sh
 node --version
@@ -60,9 +60,33 @@ This compiles the TypeScript functions and runs unit and integration tests. The 
 - **If the dashboard is empty**, run the demo commands in terminal 2. Look in the local dashboard for project `demo-flick-flicks`.
 - **If a connection fails**, check that terminal 1 says the emulators are ready. The demo uses ports `4000` (dashboard), `9099` (Auth), `8181` (Firestore) and `5001` (Functions). If one is already in use by a running Flick-Flicks demo, reuse that instance.
 - **To use live TMDB movies**, start the backend once, then edit `back/functions/.secret.local`. Replace `fixture-only` in `TMDB_READ_TOKEN=fixture-only` with your TMDB **API Read Access Token**. Keep this file private, restart the emulators and start a fresh movie night. Existing nights keep their saved selections.
+- **To refresh movie genres**, run `npm run catalog:sync` from `back/` while Firebase is running. Open the `movieCatalog` collection in Firestore to see the French and English names with their TMDB identifiers. The app also refreshes the lists on demand after 24 hours. [TMDB movie genres](https://developer.themoviedb.org/reference/genre-movie-list)
 
-## Android client and source layout
+## Run the Android app
 
-The Firebase backend lives in `back/`. The Kotlin and Jetpack Compose client lives in `front/` and follows the Figma mock-up. To try it, keep the emulators running, open `front/` in Android Studio (Android SDK Platform 37) and run the app on an Android Virtual Device (API 26 or newer). Sign in as `alice@flick.test` with `Cinema123!`, or create an account with **Sign up**. The app covers sign-up with a username, friends, invitations, filters, swipe voting, the second round and where to watch the winning movie. The Android emulator reaches the host through `10.0.2.2`. See the [Android client guide (French)](front/README.md) for screens and tests.
+1. Start Firebase as described above. Run `npm run demo` in `back/` to create the `alice` and `sam` accounts, make them friends and send Sam an invitation.
+2. Open `front/` in Android Studio. Use JDK 21 for Gradle, install Android SDK Platform 37 and choose an Android Virtual Device running API 26 or newer. The Android emulator reaches Firebase on the host at `10.0.2.2`.
+3. Run the `app` configuration. Sign in as `sam` with `Cinema123!` and select **Join a lobby** to see the invitation. Sign in as `alice` on a second emulator, or switch accounts in **Settings**. The host can open the room from **My lobbies** and start voting after Sam joins.
+4. Each round offers up to 50 different films. Narrow filters can yield a shorter selection. Swipe left or tap **✕** to pass. Swipe right or tap **✓** to like. Both participants see the match when they like the same film. If the first round finishes without a match, the host can start a second round. To open a completed second-round match directly, run `npm run demo -- --round` and select **Deuxième chance** from **My lobbies**.
 
-For function parameters and Firestore subscriptions, see the [backend API reference (French)](back/README.md). The entry point for Cloud Functions is [back/functions/src/index.ts](back/functions/src/index.ts).
+Open **Friends** from the home screen to follow someone back. Hosts see players and invitation responses in the waiting room. Tap a poster to toggle the synopsis.
+
+An incoming invitation appears at the top of the open app with **Accept** and **Decline**. Closing the banner keeps the invitation in **Join a lobby**, where the recipient can decline it directly. In **My lobbies**, the owner can swipe a lobby to the left, tap the red trash button and confirm deletion for all members. **Edit** also exposes the trash buttons.
+
+In **Create a group**, use **Category** to pick a genre or **More filters** to combine genres, country, streaming services, runtime, release year, original language and rating. Changing the viewing country refreshes the list of services. The host can edit the same filters in a waiting lobby or before round two.
+
+Build the installable APK from `front/` with `./gradlew :app:assembleDebug` (`gradlew.bat :app:assembleDebug` on Windows). The APK is at `front/app/build/outputs/apk/debug/app-debug.apk`. With the Android emulator and Firebase running, `./gradlew :app:connectedDebugAndroidTest` exercises the host and guest journeys, including account creation, username sign-in, mutual following, category selection, private invitation acceptance, voting, matching and profile editing.
+
+See the [Android client guide (French)](front/README.md) for Windows setup and test details.
+
+### Source layout
+
+- `front/app/src/main/java/app/flickflicks/ui/` contains the Compose screens, shared components and theme. Screen functions take UI state and callbacks.
+- `navigation/` contains the destinations, ViewModel and observable UI state. `data/` handles Firebase and `model/` contains typed account, lobby and film data. The Android UI collects state with the lifecycle-aware Compose API. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
+- `back/functions/src/` contains the Cloud Functions and the rules of a movie night. See the function inputs and Firestore subscriptions in the [backend API reference](back/README.md).
+
+### Connect a deployed Firebase project
+
+Register `app.flickflicks` in the project's Firebase console. In the ignored file `front/app/src/release/res/values/firebase_config.xml`, declare `google_app_id`, `google_api_key`, `project_id` and `gcm_defaultSenderId` as string resources containing the Android app ID, API key, project ID and project number from its Firebase configuration. Enable email/password authentication and deploy the Functions and Firestore rules to the same project. Configure `AUTH_PROJECT_API_KEY` for username sign-in and `TMDB_READ_TOKEN` for the film catalogue as described in the [backend setup](back/README.md).
+
+The app uses real FCM with a deployed Firebase project. The emulators simulate delivery and keep the private inbox functional. Film posters come from the live catalogue when available. The demo's original photographic backgrounds are bundled in `res/drawable-nodpi/demo_posters.webp`, generated with ImageGen for the tram at night, observatory, morning platform and radio studio fixtures.

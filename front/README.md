@@ -1,66 +1,45 @@
-# Flick-Flicks · Application Android
+# Flick-Flicks pour Android
 
-Application Kotlin et Jetpack Compose. Elle reprend la maquette Figma « Flick-flicks » (écran de 393 × 852) et appelle le backend Firebase décrit dans [back/README.md](../back/README.md).
+L’application utilise Kotlin, Jetpack Compose et Firebase. Elle démarre sur les émulateurs Firebase locaux en l’absence de configuration distante.
 
-## Lancer l'application
+## Lancer la démo
 
-1. Démarre le backend dans un terminal : `cd back && npm start`, puis attends **All emulators ready!**
-2. Facultatif : `npm run demo` crée Alice et Sam (amis), avec le mot de passe `Cinema123!`.
-3. Ouvre `front/` dans Android Studio, ou lance `./gradlew installDebug` avec un émulateur Android démarré (API 26 ou plus).
-4. Connecte-toi avec `alice@flick.test` / `Cinema123!`, ou crée un compte depuis **Sign up**.
+1. Dans le dossier `back/`, suis le [guide de démarrage](../README.md). Sur une installation neuve, lance `npm ci` puis `npm run setup`. Démarre ensuite `npm start`. Si la console Firebase est déjà ouverte sur [le port 4000](http://127.0.0.1:4000), réutilise le serveur existant. Dans un autre terminal, `npm run demo` crée les deux comptes et prépare une invitation.
+2. Dans Android Studio, ouvre le dossier qui contient `settings.gradle.kts` et `app/`. Dans le dépôt, il s’agit de `front/`. Sous Windows, privilégie une copie locale du projet Android. Garde le fichier `local.properties` de cette machine. Utilise JDK 21, Android SDK Platform 37 et un appareil virtuel à partir de l’API 26.
+3. Lance **File → Sync Project with Gradle Files**, puis **Run → app**. La configuration utilise **Default Activity**. Le paquet est `app.flickflicks` et l’activité est `app.flickflicks.MainActivity`. L’AVD contacte Auth, Firestore et Functions via `10.0.2.2` sur les ports 9099, 8181 et 5001.
+4. Sur le premier émulateur, connecte-toi avec `alice` ou `alice@flick.test`. Sur le second, utilise `sam` ou `sam@flick.test`. Les deux comptes de démonstration ont le mot de passe local `Cinema123!`.
 
-L'émulateur Android joint l'ordinateur à l'adresse `10.0.2.2` (Auth 9099, Firestore 8181, Functions 5001).
+## Tester une soirée
 
-Si l'application contient une configuration `google-services.json` (plugin Google Services), Firebase crée l'application par défaut au démarrage. L'app utilise alors le vrai projet, et les notifications push deviennent disponibles. Sans cette configuration, elle parle aux émulateurs locaux.
+- **Friends** permet de chercher un pseudo, de suivre un utilisateur et de répondre à une demande avec **Follow back**. Les amis qui se suivent mutuellement peuvent s’inviter.
+- **Create a lobby** permet de choisir les invités et les filtres. Le pays détermine les plateformes disponibles. L’hôte peut aussi renommer la salle et modifier les filtres avant le vote.
+- **Join a lobby** regroupe les invitations. La bannière en haut de l’application propose de répondre directement. La fermer laisse l’invitation disponible. L’hôte voit les réponses dans la salle d’attente.
+- **Start voting** devient disponible à partir de deux membres. Chaque manche propose jusqu’à 50 films distincts selon les filtres. Touche une affiche pour lire le résumé. Glisse à gauche ou touche ✕ pour passer, à droite ou sur ✓ pour aimer. Les choix individuels restent privés.
+- Un match affiche le film et les offres de visionnage. Sans accord, l’hôte peut modifier les filtres et lancer une seconde manche.
+- **My lobbies** indique l’état de chaque soirée. L’hôte peut faire glisser une ligne à gauche ou choisir **Edit**, toucher la corbeille, puis confirmer la suppression pour tout le groupe.
+- L’initiale du profil ouvre les réglages. Le nom affiché peut changer indépendamment du pseudo de connexion. La suppression du compte demande le mot de passe.
 
-## Tests
+## Synchronisation de la salle
+
+Firestore diffuse les changements en direct. Lorsque la salle est visible et que le flux reste silencieux, l’application vérifie la révision avec `getLobbyState` sur une connexion HTTPS indépendante. L’intervalle habituel en démo locale est de quatre secondes. Sur un projet distant, il passe à douze secondes en salle d’attente et vingt secondes pendant le vote. Le contrôle s’arrête en arrière-plan et au résultat final.
+
+Si les deux connexions échouent, le dernier état reste affiché et l’application réessaie après 2, 4, 8 puis 16 secondes. **Refresh** permet de relire le lobby à la demande. Une réponse ancienne ne peut pas annuler une adhésion récente. Seul l’hôte peut démarrer la séance après confirmation d’au moins deux membres.
+
+## Vérifications
+
+Depuis le dossier Android, avec le wrapper Gradle du projet, lance les commandes suivantes. Sous PowerShell, remplace `./gradlew` par `.\gradlew.bat`.
 
 ```sh
-./gradlew assembleDebug                 # compile l'APK debug
-./gradlew connectedDebugAndroidTest     # parcours complet, avec les émulateurs Firebase démarrés
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+./gradlew :app:connectedDebugAndroidTest
 ```
 
-Le test `MovieNightTest` crée un compte par l'interface, choisit le pseudo, devient ami avec un second compte et crée une soirée en l'invitant. Le second compte accepte, puis les deux comptes aiment le même film, et le test vérifie l'écran du match.
+La seconde commande requiert un AVD de test et les émulateurs Firebase locaux. La suite installe l’application sur les appareils connectés et change de session. Utilise un AVD dédié pour préserver ta session de démonstration. Les tests multi-comptes créent leurs propres utilisateurs temporaires et les suppriment après chaque scénario.
 
-## Écrans
+Le test `LobbyRecoveryTest` coupe uniquement le flux Firestore du client hôte de test. Il vérifie une adhésion, le démarrage, le vote, le match puis la reconnexion. `LobbySyncTest` simule une panne des deux canaux et vérifie que les événements en retard ne font pas reculer la salle.
 
-| Écran | Maquette Figma | Fonctions du backend |
-|---|---|---|
-| Accueil | welcome page | |
-| Connexion | sign in | Firebase Auth, réinitialisation du mot de passe |
-| Inscription | sign up | Firebase Auth + `createProfile` |
-| Choix du pseudo (compte sans pseudo) | style de sign up | `createProfile` |
-| Lobby : créer, rejoindre, mes soirées | Landing | `groups` en temps réel, compteur d'invitations |
-| Créer un groupe | Group Creation, composant category | `createGroup`, `getCatalogOptions`, `updateGroupFilters`, `inviteFriend` |
-| Amis : recherche, suivre, suivre en retour | style de Group Creation | `searchUser`, `setFollow`, `connections` |
-| Invitation reçue | Join Group / Lobby | `invitations`, `respondToInvitation` |
-| Salle d'attente | style de Landing | `renameGroup`, `deleteGroup`, `inviteFriend`, `updateGroupFilters`, `startSession` |
-| Vote par swipe | Swipe | `submitSwipe`, votes du tour en cours |
-| En attente des autres | style de Swipe | `groups/{id}` (totalVotes) |
-| Match et où regarder | choose movie | `getMatchAvailability` (attribution affichée) |
-| Pas de match, 2e tour | style de Swipe | `startNextRound` |
-| Réglages | Settings / Profile | notifications (`setPushDevice`), déconnexion, suppression du compte |
+## Organisation
 
-Les couleurs, les polices (Bebas Neue, Brawler, Inter, sous licence OFL et incluses dans `res/font`), les rayons et les dimensions viennent de la maquette : voir [Theme.kt](app/src/main/java/app/flickflicks/ui/theme/Theme.kt). Le logo et les icônes des réglages sont exportés de Figma.
+Dans `app/src/main/java/app/flickflicks/`, `MainActivity` gère le cycle de vie Android et les permissions. Le dossier `navigation/` contient les destinations, l’état observable et le ViewModel. Les écrans de `ui/` reçoivent des données et des actions. `model/` définit les données métier, `data/` gère les appels Firebase et les abonnements Firestore, et `notifications/` traite les messages FCM.
 
-## Écarts avec la maquette
-
-- **Connexion par email :** la maquette affiche « Username » sur l'écran de connexion, mais Firebase Auth se connecte avec l'email, et le backend n'offre pas de recherche email par pseudo. Le champ s'appelle donc « Email ». Le pseudo se choisit à l'inscription.
-- **Écrans ajoutés :** la maquette ne contient pas la salle d'attente, les amis, l'attente des votes, le résultat sans match ni le choix du pseudo. Ces écrans reprennent ses composants (page crème, champs, puces d'amis, cartes, boutons).
-- **Boutons de vote :** une croix et un cœur ont été ajoutés dans les deux ronds pour indiquer leur sens. Un appui sur l'affiche montre le résumé du film.
-- **Réglages :** « Edit your profile » affiche l'email, car le pseudo ne peut pas être modifié côté backend. « Account settings » ouvre la page amis. « Contact us » ouvre les issues GitHub du projet.
-
-## Organisation du code
-
-```
-app/src/main/java/app/flickflicks/
-├── MainActivity.kt            entrée, ouverture d'une invitation depuis une notification
-├── data/                      FlickRepository (Auth, Firestore, Functions), modèles, messages d'erreur
-├── push/                      Firebase Cloud Messaging (jeton, canal, notification)
-└── ui/
-    ├── AppViewModel.kt        session, navigation, données temps réel, actions
-    ├── FlickApp.kt            choix de l'écran
-    ├── components/            boutons, champs, menu déroulant, puces, cartes
-    ├── screens/               écrans regroupés par parcours
-    └── theme/                 couleurs, polices, styles de texte
-```
+Le [guide du backend](../back/README.md) décrit le catalogue TMDB et les autorisations Firestore. La démo simule la livraison FCM. La bannière et la boîte d’invitations fonctionnent via Firestore. Pour tester les notifications système à distance, suis les instructions de configuration Firebase du guide principal et déploie les règles et les fonctions ensemble.
