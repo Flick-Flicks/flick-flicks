@@ -89,7 +89,7 @@ internal object InvitationNotifications {
         val launch = PendingIntent.getActivity(context, invitationId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.notification_title))
+            .setContentTitle(context.getString(if (friend) R.string.friends_requests else R.string.notification_title))
             .setContentText(context.getString(if (friend) R.string.friends_notification else R.string.notification_body))
             .setSilent(appVisible)
             .setOnlyAlertOnce(true)

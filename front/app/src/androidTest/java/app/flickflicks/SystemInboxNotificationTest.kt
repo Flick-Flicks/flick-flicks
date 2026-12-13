@@ -1,6 +1,9 @@
 package app.flickflicks
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.os.ParcelFileDescriptor
+import android.view.accessibility.AccessibilityNodeInfo
 import android.app.NotificationManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -50,9 +53,36 @@ class SystemInboxNotificationTest {
                     lateinit var model: FlickViewModel
                     activity.onActivity { model = ViewModelProvider(it)[FlickViewModel::class.java] }
                     model.state.first { it.connectionsLoaded && !it.invitationsLoading && it.notificationsEnabled }
+                    val automation = device.uiAutomation
+                    automation.serviceInfo = automation.serviceInfo.apply {
+                        flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                    }
+                    fun shade(command: String) {
+                        ParcelFileDescriptor.AutoCloseInputStream(
+                            automation.executeShellCommand("cmd statusbar $command")
+                        ).use { it.readBytes() }
+                    }
+                    fun containsBody(node: AccessibilityNodeInfo, body: String): Boolean =
+                        node.text?.toString() == body ||
+                            (0 until node.childCount).any { index -> node.getChild(index)?.let { containsBody(it, body) } == true }
+
+                    suspend fun checkShade(body: String) {
+                        shade("expand-notifications")
+                        try {
+                            withTimeout(15_000) {
+                                while (automation.windows.none { window ->
+                                    val root = window.root
+                                    root?.packageName == "com.android.systemui" && containsBody(root, body)
+                                }) delay(150)
+                            }
+                        } finally {
+                            shade("collapse")
+                        }
+                    }
                     suspend fun receiveBoth() {
                         host.setFollow(guestName, true)
                         awaitPosted(friendId, true)
+                        checkShade(context.getString(R.string.friends_notification))
                         guest.respondToFriend(hostName, true)
                         awaitPosted(friendId, false)
                         val group = host.createGroup("Movie night", UUID.randomUUID().toString())
@@ -60,6 +90,7 @@ class SystemInboxNotificationTest {
                         val inviteId = guest.invitations(uid).first { list -> list.any { it.groupId == group } }
                             .first { it.groupId == group }.id
                         awaitPosted(inviteId, true)
+                        checkShade(context.getString(R.string.notification_body))
                         guest.respondToInvitation(inviteId, false)
                         awaitPosted(inviteId, false)
                     }
