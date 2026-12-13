@@ -34,16 +34,24 @@ class InboxNotificationObserverTest {
         assertEquals(4, sent.size)
     }
 
-    @Test fun oldRequestsAndForegroundRequestsAreNotPostedOnGoingHome() {
+    @Test fun foregroundRequestsAndInvitesStayInTheTrayWithoutReplayingOldRequests() {
         val observer = observer()
         val loading = FlickUiState(session = ready.session, notificationsEnabled = true)
         observer.update(loading, appVisible = false)
         observer.update(ready.withConnections(listOf(request)), appVisible = false)
         observer.update(ready, appVisible = true)
-        val pending = ready.withConnections(listOf(request))
+        assertTrue(sent.isEmpty())
+        val pending = ready.withConnections(listOf(request)).withInvitations(listOf(invite))
         observer.update(pending, appVisible = true)
         observer.update(pending, appVisible = false)
-        assertTrue(sent.isEmpty())
+        assertEquals(listOf(friendTag to true, "invite" to false), sent)
+    }
+
+    @Test fun cloudForegroundLobbyUsesTheInboxWhileFriendRequestsUseFcm() {
+        val cloud = observer(local = false)
+        cloud.update(ready, true)
+        cloud.update(ready.withConnections(listOf(request)).withInvitations(listOf(invite)), true)
+        assertEquals(listOf("invite" to false), sent)
     }
 
     @Test fun preferencesAndAccountChangesPreventReplayAndCloudUsesItsOwnTransport() {

@@ -39,7 +39,6 @@ internal object InvitationNotifications {
 
     // Called on the main thread by the inbox observer or the messaging handler.
     fun enqueue(context: Context, uid: String, id: String, friend: Boolean) {
-        if (appVisible) return
         val next = Notice(uid, id, friend)
         if (next in pending) return
         pending.addLast(next)
@@ -56,7 +55,7 @@ internal object InvitationNotifications {
         while (pending.isNotEmpty()) {
             val (uid, id, friend) = pending.removeFirst()
             val repo = app.flickflicks.data.FlickRepository.create(context)
-            if (appVisible || !repo.pushEnabled.value || repo.session.value?.uid != uid) continue
+            if (!repo.pushEnabled.value || repo.session.value?.uid != uid) continue
             show(context, id, friend)
             waitingForNext = true
             queueHandler.postDelayed({ showNext(context) }, 5000)
@@ -92,6 +91,8 @@ internal object InvitationNotifications {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notification_title))
             .setContentText(context.getString(if (friend) R.string.friends_notification else R.string.notification_body))
+            .setSilent(appVisible)
+            .setOnlyAlertOnce(true)
             .setContentIntent(launch)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

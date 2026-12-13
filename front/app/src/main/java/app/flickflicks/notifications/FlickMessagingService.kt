@@ -34,7 +34,7 @@ class FlickMessagingService : FirebaseMessagingService() {
         }
         if (message.data[InvitationNotifications.TYPE] != InvitationNotifications.INVITATION) return
         // FCM posts the server's notification payload when the app is in the background.
-        // In the foreground, the recipient's Firestore inbox drives the actionable banner.
+        // In the foreground the inbox posts the tray entry alongside the actionable banner.
         if (message.notification != null) return
         val invitationId = message.data[InvitationNotifications.INVITATION_ID]?.takeIf(String::isNotBlank) ?: return
         InvitationNotifications.show(this, invitationId)

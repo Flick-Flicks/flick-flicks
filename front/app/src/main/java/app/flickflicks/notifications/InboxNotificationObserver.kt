@@ -2,7 +2,7 @@ package app.flickflicks.notifications
 
 import app.flickflicks.navigation.FlickUiState
 
-/** Local Firebase has no FCM transport. Use the live inbox while the app process is running. */
+/** The local inbox delivers both types. FCM handles remote friend requests and background lobby invitations. */
 internal class InboxNotificationObserver(
     private val isLocal: Boolean,
     private val enqueue: (uid: String, id: String, friend: Boolean) -> Unit,
@@ -20,13 +20,13 @@ internal class InboxNotificationObserver(
             old.invitations.forEach { cancel(it.id) }
             return
         }
-        val deliver = isLocal && !appVisible && old.notificationsEnabled && current.notificationsEnabled
+        val enabled = old.notificationsEnabled && current.notificationsEnabled
         if (old.connectionsLoaded && current.connectionsLoaded && old.connections !== current.connections) {
-            changes(uid, friendIds(old, uid), friendIds(current, uid), friend = true, deliver = deliver)
+            changes(uid, friendIds(old, uid), friendIds(current, uid), friend = true, deliver = enabled && isLocal)
         }
         if (!old.invitationsLoading && !current.invitationsLoading && old.invitations !== current.invitations) {
             changes(uid, old.invitations.map { it.id }.toSet(), current.invitations.map { it.id }.toSet(),
-                friend = false, deliver = deliver)
+                friend = false, deliver = enabled && (isLocal || appVisible))
         }
     }
 
