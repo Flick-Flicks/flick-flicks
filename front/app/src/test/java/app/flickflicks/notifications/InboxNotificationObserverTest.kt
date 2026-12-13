@@ -47,6 +47,17 @@ class InboxNotificationObserverTest {
         assertEquals(listOf(friendTag to true, "invite" to false), sent)
     }
 
+    @Test fun restoredInboxDeliversOnlyChangesSinceTheListenerStopped() {
+        val old = InboxSnapshot("receiver", true, setOf(friendTag), setOf("handled"))
+        val current = InboxSnapshot("receiver", true, setOf(friendTag), setOf("new"))
+        val observer = observer()
+        observer.update(old, false)
+        observer.update(current, false)
+        observer.update(current, false)
+        assertEquals(listOf("new" to false), sent)
+        assertEquals(listOf("handled"), cleared)
+    }
+
     @Test fun cloudForegroundLobbyUsesTheInboxWhileFriendRequestsUseFcm() {
         val cloud = observer(local = false)
         cloud.update(ready, true)

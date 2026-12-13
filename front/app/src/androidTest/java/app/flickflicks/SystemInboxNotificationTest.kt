@@ -26,7 +26,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SystemInboxNotificationTest {
-    @Test fun friendRequestsAndLobbyInvitationsReachAndroidBeforeAndAfterHome() = runBlocking {
+    @Test fun friendRequestsAndInvitesReachTheShadeWithActivityResumedStoppedAndDestroyed() = runBlocking {
         val device = InstrumentationRegistry.getInstrumentation()
         val context = device.targetContext
         val guest = FlickRepository.create(context)
@@ -99,6 +99,10 @@ class SystemInboxNotificationTest {
                     model.state.first { it.connections.none { connection -> connection.username == hostName } }
                     assertTrue(device.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
                     while (activity.state != Lifecycle.State.CREATED) delay(100)
+                    receiveBoth()
+                    guest.setFollow(hostName, false)
+                    model.state.first { it.connections.none { connection -> connection.username == hostName } }
+                    activity.moveToState(Lifecycle.State.DESTROYED)
                     receiveBoth()
                 }
             }
