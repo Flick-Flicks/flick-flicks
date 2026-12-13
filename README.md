@@ -66,7 +66,7 @@ This compiles the TypeScript functions and runs unit and integration tests. The 
 
 1. Start Firebase as described above. Run `npm run demo` in `back/` to create the `alice` and `sam` accounts, make them friends and send Sam an invitation.
 2. Open `front/` in Android Studio. Use JDK 21 for Gradle, install Android SDK Platform 37 and choose an Android Virtual Device running API 26 or newer. The Android emulator reaches Firebase on the host at `10.0.2.2`.
-3. Run the `app` configuration. Sign in as `sam` with `Cinema123!` and select **Join a lobby** to see the invitation. Sign in as `alice` on a second emulator, or switch accounts in **Settings**. The host can open the room from **My lobbies** and start voting after Sam joins.
+3. Run the `app` configuration with the `debug` variant. Android installs **Flick-Flicks Local** alongside the production app. Sign in as `sam` with `Cinema123!` and select **Join a lobby** to see the invitation. Sign in as `alice` on a second emulator, or switch accounts in **Settings**. The host can open the room from **My lobbies** and start voting after Sam joins.
 4. Each round offers up to 50 different films. Narrow filters can yield a shorter selection. Swipe left or tap **✕** to pass. Swipe right or tap **✓** to like. Both participants see the match when they like the same film. If the first round finishes without a match, the host can start a second round. To open a completed second-round match directly, run `npm run demo -- --round` and select **Deuxième chance** from **My lobbies**.
 
 Open **Friends** from the home screen to follow someone back. Hosts see players and invitation responses in the waiting room. Tap a poster to toggle the synopsis.
