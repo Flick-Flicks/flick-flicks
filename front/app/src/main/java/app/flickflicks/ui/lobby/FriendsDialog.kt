@@ -57,17 +57,24 @@ fun FriendsDialog(
                 Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                LobbyBody(stringResource(R.string.lobby_friend_search_help), centered = false)
-                LobbyField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = stringResource(R.string.lobby_friend_username),
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { search() }),
-                )
-                FilmButton(stringResource(R.string.lobby_search), search, Modifier.fillMaxWidth(), enabled = !busy && query.isNotBlank())
+                if (connections.isEmpty()) LobbyBody(stringResource(R.string.lobby_friend_search_help), centered = false)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LobbyField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = stringResource(R.string.lobby_friend_username),
+                        modifier = Modifier.weight(1f),
+                        enabled = !busy,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { search() }),
+                    )
+                    TextButton(onClick = search, enabled = !busy && query.isNotBlank()) {
+                        Text(stringResource(R.string.lobby_search))
+                    }
+                }
                 if (result != null && result.username.equals(query.trim(), ignoreCase = true)) {
                     val current = connections.firstOrNull { it.username == result.username } ?: result
                     SearchResult(current, busy, onSetFollow, onRespond)
@@ -90,6 +97,10 @@ fun FriendsDialog(
 
 @Composable
 private fun SearchResult(user: Connection, busy: Boolean, onSetFollow: (String, Boolean) -> Unit, onRespond: (String, Boolean) -> Unit) {
+    if (user.followsYou && !user.following && !user.isSelf) {
+        FriendRequestRow(user.username, busy, onRespond)
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FriendAvatar(user.username)
         LobbySubheading(user.username)
@@ -102,9 +113,7 @@ private fun SearchResult(user: Connection, busy: Boolean, onSetFollow: (String, 
         else -> null
     }
     if (status != null) LobbyBody(stringResource(status), centered = false)
-    if (user.followsYou && !user.following) {
-        FriendResponseButtons(user.username, busy, onRespond)
-    } else if (!user.isSelf) {
+    if (!user.isSelf) {
         FilmButton(
             text = stringResource(when {
                 user.following -> R.string.lobby_friend_unfollow

@@ -1,6 +1,8 @@
 package app.flickflicks.ui.lobby
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +89,10 @@ internal fun ConnectionDirectory(connections: List<Connection>, busy: Boolean, o
         if (people.isEmpty()) continue
         LobbySubheading(stringResource(title))
         for (person in people) {
+            if (person.followsYou && !person.following) {
+                FriendRequestRow(person.username, busy, onRespond)
+                continue
+            }
             PersonRow(person.username, note = {
                 if (person.isFriend && onChooseFriend != null) {
                     TextButton({ onChooseFriend(person.username) }, enabled = !busy) {
@@ -91,8 +100,7 @@ internal fun ConnectionDirectory(connections: List<Connection>, busy: Boolean, o
                     }
                 }
             }, trailing = {
-                if (!person.following && person.followsYou) FriendResponseButtons(person.username, busy, onRespond)
-                else TextButton(onClick = { onSetFollow(person.username, !person.following) }, enabled = !busy) {
+                TextButton(onClick = { onSetFollow(person.username, !person.following) }, enabled = !busy) {
                     Text(stringResource(if (person.following) R.string.lobby_friend_unfollow else R.string.friends_follow_back))
                 }
             })
@@ -101,10 +109,38 @@ internal fun ConnectionDirectory(connections: List<Connection>, busy: Boolean, o
 }
 
 @Composable
-internal fun FriendResponseButtons(username: String, busy: Boolean, respond: (String, Boolean) -> Unit) {
-    Column {
-        TextButton({ respond(username, true) }, enabled = !busy) { Text(stringResource(R.string.friends_follow_back)) }
-        TextButton({ respond(username, false) }, enabled = !busy) { Text(stringResource(R.string.lobby_invitation_decline)) }
+internal fun FriendRequestRow(username: String, busy: Boolean, respond: (String, Boolean) -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    PersonRow(
+        name = username,
+        modifier = Modifier.background(FlickColors.Paper, shape)
+            .border(1.dp, FlickColors.Divider, shape)
+            .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+        trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FriendAction(
+                    R.drawable.ic_vote_pass, stringResource(R.string.friend_decline_named, username),
+                    Color(0xFFF8ECE8), FlickColors.Burgundy, !busy,
+                ) { respond(username, false) }
+                FriendAction(
+                    R.drawable.ic_vote_like, stringResource(R.string.friend_accept_named, username),
+                    Color(0xFF245746), FlickColors.White, !busy,
+                ) { respond(username, true) }
+            }
+        },
+    )
+}
+
+@Composable
+private fun FriendAction(icon: Int, label: String, fill: Color, tint: Color, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
+        Box(
+            Modifier.size(40.dp).background(if (enabled) fill else FlickColors.Divider, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(20.dp),
+                tint = if (enabled) tint else FlickColors.Muted)
+        }
     }
 }
 

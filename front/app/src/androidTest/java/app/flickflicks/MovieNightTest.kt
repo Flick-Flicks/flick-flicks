@@ -90,8 +90,11 @@ class MovieNightTest {
             ui.onNodeWithContentDescription(label(R.string.lobby_friend_search)).performScrollTo().performClick()
             enter(R.string.lobby_friend_username, guestName)
             click(R.string.lobby_search)
-            waitForText(label(R.string.friends_follow_back))
-            click(R.string.friends_follow_back)
+            val accept = context.getString(R.string.friend_accept_named, guestName)
+            ui.waitUntil(TIMEOUT_MS) {
+                ui.onAllNodesWithContentDescription(accept).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithContentDescription(accept).performScrollTo().performClick()
             waitForText(label(R.string.lobby_friend_mutual))
             ui.onNodeWithText(label(R.string.lobby_done)).performClick()
             waitForText(guestName)

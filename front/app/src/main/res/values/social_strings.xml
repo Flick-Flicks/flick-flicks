@@ -27,4 +27,6 @@
     <string name="friends_notification">You have a new friend request.</string>
     <string name="friends_invite_lobby">Invite to lobby</string>
     <string name="friends_pending_help">Once your friend accepts, you can select them for this lobby.</string>
+    <string name="friend_accept_named">Accept friend request from %1$s</string>
+    <string name="friend_decline_named">Decline friend request from %1$s</string>
 </resources>
