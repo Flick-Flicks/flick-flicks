@@ -11,6 +11,9 @@ front/.gradle/
 front/.kotlin/
 front/.idea/
 front/local.properties
+front/app/src/main/res/values/firebase_config.xml
+front/app/src/release/res/values/firebase_config.xml
+/google-services.json
 front/**/build/
 front/**/.cxx/
 *.iml
