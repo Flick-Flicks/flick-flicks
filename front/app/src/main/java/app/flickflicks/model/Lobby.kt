@@ -1,5 +1,7 @@
 package app.flickflicks.model
 
+import java.util.Random
+
 data class Invitation(
     val id: String,
     val groupId: String,
@@ -25,6 +27,17 @@ data class Group(
     val revision: Long = 0,
     val pendingCount: Int = 0,
 ) {
+    fun votingOrder(uid: String): List<Movie> {
+        if (movies.size < 2) return movies
+        val roundKey = "$id:$round"
+        val openingCards = movies.shuffled(Random(roundKey.hashCode().toLong()))
+        // A shared draw gives each seat a different opener while there are enough films.
+        val seat = members.indexOf(uid).coerceAtLeast(0)
+        val first = openingCards[seat % movies.size]
+        val remaining = movies.filterNot { it.movieId == first.movieId }
+        return listOf(first) + remaining.shuffled(Random("$roundKey:$uid".hashCode().toLong()))
+    }
+
     val matchedMovie: Movie? get() = movies.firstOrNull { it.movieId == matchedMovieId }
 }
 

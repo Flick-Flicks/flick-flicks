@@ -82,7 +82,7 @@ fun SwipeScreen(
                 }
             }
             if (front != null) {
-                val position = movies.indexOfFirst { it.movieId == front.movieId } + 1
+                val position = movies.size - remaining.size + if (confirmed) 0 else 1
                 val counter = stringResource(R.string.swipe_position, position, movies.size)
                 Text(
                     if (round == 2) stringResource(R.string.night_round_two, counter) else counter,

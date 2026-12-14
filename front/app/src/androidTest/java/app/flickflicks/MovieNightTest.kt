@@ -29,7 +29,9 @@ import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -113,15 +115,21 @@ class MovieNightTest {
             waitForText(context.resources.getQuantityString(R.plurals.lobby_member_count, 2, 2))
             click(R.string.lobby_start_vote)
 
-            val firstMovie = inFirebase {
-                requireNotNull(guest.group(groupId).first { it?.status == GroupStatus.VOTING }).movies.first()
+            val votingGroup = inFirebase {
+                requireNotNull(guest.group(groupId).first { it?.status == GroupStatus.VOTING })
             }
+            val firstMovie = votingGroup.votingOrder(ownerUid).first()
             ui.waitUntil(TIMEOUT_MS) {
                 ui.onAllNodesWithContentDescription(firstMovie.title, substring = true).fetchSemanticsNodes().isNotEmpty()
             }
             ui.onNodeWithContentDescription(firstMovie.title, substring = true).performTouchInput { swipeRight() }
             inFirebase {
                 owner.votes(groupId, ownerUid, 1).first { firstMovie.movieId in it }
+                val guestDeck = votingGroup.votingOrder(guestUid)
+                if (guestDeck.size > 1) assertTrue(guestDeck.first().movieId != firstMovie.movieId)
+                for (movie in guestDeck.takeWhile { it.movieId != firstMovie.movieId }) {
+                    guest.submitSwipe(groupId, movie.movieId, SwipeChoice.PASS)
+                }
                 guest.submitSwipe(groupId, firstMovie.movieId, SwipeChoice.LIKE)
                 val matched = requireNotNull(guest.group(groupId).first { it?.status == GroupStatus.MATCHED })
                 assertEquals(firstMovie.movieId, matched.matchedMovieId)
@@ -282,14 +290,23 @@ class MovieNightTest {
             waitForText(context.resources.getQuantityString(R.plurals.lobby_member_count, 2, 2))
             ui.onNodeWithText(guestName).assertIsDisplayed()
             click(R.string.lobby_start_vote)
-            val movie = inFirebase {
-                requireNotNull(guest.group(groupId).first { it?.status == GroupStatus.VOTING }).movies.first()
+            val votingGroup = inFirebase {
+                requireNotNull(guest.group(groupId).first { it?.status == GroupStatus.VOTING })
             }
+            val movie = votingGroup.votingOrder(votingGroup.ownerUid).first()
+            val guestDeck = votingGroup.votingOrder(guestUid)
+            assertTrue(guestDeck.size > 1)
+            assertNotEquals(movie.movieId, guestDeck.first().movieId)
             ui.waitUntil(TIMEOUT_MS) {
                 ui.onAllNodesWithContentDescription(label(R.string.swipe_like)).fetchSemanticsNodes().isNotEmpty()
             }
             ui.onNodeWithContentDescription(label(R.string.swipe_like)).performClick()
-            inFirebase { guest.submitSwipe(groupId, movie.movieId, SwipeChoice.LIKE) }
+            inFirebase {
+                for (other in guestDeck.takeWhile { it.movieId != movie.movieId }) {
+                    guest.submitSwipe(groupId, other.movieId, SwipeChoice.PASS)
+                }
+                guest.submitSwipe(groupId, movie.movieId, SwipeChoice.LIKE)
+            }
             waitForText(label(R.string.lobby_match_title).uppercase(Locale.ROOT))
             ui.onNodeWithText(movie.title).assertIsDisplayed()
             click(R.string.night_back)

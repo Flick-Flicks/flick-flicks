@@ -76,7 +76,7 @@ class LobbyRecoveryTest {
             start.assertIsEnabled().performScrollTo().performClick()
             val movie = firebase {
                 val group = guest.group(invitation.groupId).first { it?.status == GroupStatus.VOTING }
-                requireNotNull(group).movies.first()
+                requireNotNull(group).run { votingOrder(ownerUid).first() }
             }
             val like = context.getString(R.string.swipe_like)
             ui.waitUntil(20_000) { ui.onAllNodesWithContentDescription(like).fetchSemanticsNodes().isNotEmpty() }

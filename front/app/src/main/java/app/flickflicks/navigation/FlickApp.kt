@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -238,9 +239,10 @@ private fun LobbyDestination(state: FlickUiState, actions: FlickViewModel, uid: 
                 onInvite = actions::inviteFriend, onUpdateFilters = actions::updateFilters, onFindFriends = actions::openFriendSearch,
                 message = state.message,
             )
-            GroupStatus.VOTING -> key(group.id, group.round) {
+            GroupStatus.VOTING -> key(group.id, group.round, uid) {
+                val movies = remember(group.movies, group.members) { group.votingOrder(uid) }
                 SwipeScreen(
-                    movies = group.movies, votes = state.votes, busy = state.busy, error = state.error,
+                    movies = movies, votes = state.votes, busy = state.busy, error = state.error,
                     onBack = actions::back, onVote = actions::submitSwipe, round = group.round,
                     totalVotes = group.totalVotes, memberCount = group.members.size,
                     onSyncRetry = if (state.syncDelayed) actions::refreshLobby else null,
